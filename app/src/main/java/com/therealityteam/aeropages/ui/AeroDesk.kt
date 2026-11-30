@@ -40,7 +40,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -370,52 +369,13 @@ internal fun accentOf(kind: DeskKind): Color = when (kind) {
     DeskKind.SHEETS -> Aero.sheets
 }
 
-/** The launcher mark, enlarged on its tile for the home screen. */
+/** The app icon (tools/icons/app-icon), shown beside the app's name the way the launcher shows it. */
 @Composable
 private fun AppMark(modifier: Modifier) {
-    // Coordinates and colours follow tools/icons/app-icon.svg.
-    androidx.compose.foundation.Canvas(modifier) {
-        val s = size.minDimension
-        val zoom = 1.3f
-        fun at(v: Float) = (512f + (v - 512f) * zoom) / 1024f * s
-        drawRoundRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFECF0F7))),
-            size = androidx.compose.ui.geometry.Size(s, s), cornerRadius = androidx.compose.ui.geometry.CornerRadius(s * 0.24f))
-        val mark = androidx.compose.ui.graphics.Path().apply {
-            fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
-            moveTo(at(292f), at(278f))
-            quadraticTo(at(292f), at(252f), at(318f), at(252f))
-            lineTo(at(522f), at(252f))
-            cubicTo(at(650f), at(252f), at(724f), at(319f), at(724f), at(417f))
-            cubicTo(at(724f), at(487f), at(690f), at(540f), at(626f), at(570f))
-            lineTo(at(742f), at(739f))
-            quadraticTo(at(754f), at(756f), at(733f), at(756f))
-            lineTo(at(632f), at(756f))
-            quadraticTo(at(621f), at(756f), at(614f), at(746f))
-            lineTo(at(501f), at(584f))
-            lineTo(at(414f), at(584f))
-            lineTo(at(414f), at(756f))
-            lineTo(at(318f), at(756f))
-            quadraticTo(at(292f), at(756f), at(292f), at(730f))
-            close()
-            moveTo(at(414f), at(358f))
-            lineTo(at(414f), at(478f))
-            lineTo(at(518f), at(478f))
-            cubicTo(at(572f), at(478f), at(606f), at(459f), at(606f), at(417f))
-            cubicTo(at(606f), at(377f), at(574f), at(358f), at(518f), at(358f))
-            close()
-        }
-        val bands = listOf(
-            Triple(252f, 408f, Color(0xFF134A9C) to Color(0xFF3B80E6)),
-            Triple(424f, 582f, Color(0xFFA83218) to Color(0xFFEC6A3D)),
-            Triple(598f, 756f, Color(0xFF0B6434) to Color(0xFF25A75C)),
-        )
-        clipPath(mark) {
-            for ((top, bottom, ends) in bands) {
-                drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(ends.first, ends.second), startX = at(292f), endX = at(754f)),
-                    topLeft = Offset(at(292f), at(top)), size = androidx.compose.ui.geometry.Size(at(754f) - at(292f), at(bottom) - at(top)))
-            }
-        }
-    }
+    androidx.compose.foundation.Image(
+        androidx.compose.ui.res.painterResource(R.drawable.app_mark), contentDescription = null,
+        modifier = modifier.clip(RoundedCornerShape(24)),
+    )
 }
 
 /** The start page's places, Office's left column: Home, New, Open. */
