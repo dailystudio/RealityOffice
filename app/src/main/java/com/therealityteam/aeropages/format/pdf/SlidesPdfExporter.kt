@@ -288,7 +288,11 @@ object SlidesPdfExporter {
         c.withRotation(img.rotationDeg, dst.centerX(), dst.centerY()) {
             // The page is in points here: its shadow's lengths are too.
             img.shadow?.let { PictureShadows.draw(this, bmp, src, dst, it, 1f) }
-            withScale(if (img.flipH) -1f else 1f, if (img.flipV) -1f else 1f, dst.centerX(), dst.centerY()) { drawBitmap(bmp, src, dst, null) }
+            com.therealityteam.aeropages.format.SlidePictureFrame(img.pictureStyle, dst, 1f).draw(this) {
+                withScale(if (img.flipH) -1f else 1f, if (img.flipV) -1f else 1f, dst.centerX(), dst.centerY()) {
+                    drawBitmap(bmp, src, dst, null)
+                }
+            }
         }
     }
 

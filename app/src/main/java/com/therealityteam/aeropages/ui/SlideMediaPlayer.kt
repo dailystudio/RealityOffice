@@ -8,6 +8,9 @@ import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -51,6 +54,7 @@ import com.therealityteam.aeropages.R
 import com.therealityteam.aeropages.format.MediaTypes
 import com.therealityteam.aeropages.model.SlideImage
 import com.therealityteam.aeropages.model.SlideMedia
+import com.therealityteam.aeropages.model.SlidePictureStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -163,6 +167,8 @@ internal class MediaPlayback {
 
     private var player: MediaPlayer? = null
     private var surface: Surface? = null
+    private var clipStartMs = 0
+    private var trimmedEndMs: Int? = null
 
     /** The surface a video draws on ([texture] null when its view goes). */
     fun attach(texture: SurfaceTexture?) {
@@ -172,16 +178,25 @@ internal class MediaPlayback {
         old?.release()
     }
 
-    /** Plays [file] from its start. */
-    fun start(file: File, video: Boolean) {
+    /** Plays the selected range of [file]. */
+    fun start(file: File, media: SlideMedia) {
         player?.release()
         problem = null; rendering = false; positionMs = 0; durationMs = 0
         val p = MediaPlayer()
         player = p
         state = State.PREPARING
+        val video = media.kind == SlideMedia.Kind.VIDEO
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(if (video) AudioAttributes.CONTENT_TYPE_MOVIE else AudioAttributes.CONTENT_TYPE_MUSIC).build())
-        p.setOnPreparedListener { mp -> if (player === mp) { durationMs = mp.duration.coerceAtLeast(0); mp.start(); state = State.PLAYING } }
+        p.setOnPreparedListener { mp ->
+            if (player !== mp) return@setOnPreparedListener
+            val fileDuration = mp.duration.coerceAtLeast(0)
+            clipStartMs = media.trimStartMs.coerceIn(0, (fileDuration - 1).coerceAtLeast(0))
+            val end = (fileDuration - media.trimTailMs.coerceAtLeast(0)).takeIf { it > clipStartMs } ?: fileDuration
+            durationMs = end - clipStartMs
+            trimmedEndMs = end.takeIf { it < fileDuration }
+            if (clipStartMs == 0) playPrepared(mp) else seekToStart(mp)
+        }
         p.setOnInfoListener { mp, what, _ -> if (player === mp && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) rendering = true; false }
         p.setOnCompletionListener { mp -> if (player === mp) { positionMs = durationMs; state = State.ENDED } }
         p.setOnErrorListener { mp, _, _ -> if (player === mp) state = State.ERROR; true }
@@ -196,11 +211,32 @@ internal class MediaPlayback {
     fun toggle() {
         val p = player ?: return
         when (state) {
-            State.PLAYING -> { p.pause(); positionMs = p.currentPosition; state = State.PAUSED }
+            State.PLAYING -> {
+                p.pause()
+                positionMs = (p.currentPosition - clipStartMs).coerceIn(0, durationMs)
+                state = State.PAUSED
+            }
             State.PAUSED -> { p.start(); state = State.PLAYING }
-            State.ENDED -> { p.seekTo(0); positionMs = 0; p.start(); state = State.PLAYING }
+            State.ENDED -> seekToStart(p)
             else -> Unit
         }
+    }
+
+    private fun seekToStart(p: MediaPlayer) {
+        positionMs = 0
+        state = State.PREPARING
+        p.setOnSeekCompleteListener { mp ->
+            if (player === mp) {
+                mp.setOnSeekCompleteListener(null)
+                playPrepared(mp)
+            }
+        }
+        runCatching { p.seekTo(clipStartMs.toLong(), MediaPlayer.SEEK_CLOSEST) }.onFailure { state = State.ERROR }
+    }
+
+    private fun playPrepared(p: MediaPlayer) {
+        p.start()
+        state = State.PLAYING
     }
 
     /** How far it has played, 0 … 1. */
@@ -218,7 +254,15 @@ internal class MediaPlayback {
     /** Cannot play: [why] shown under the picture. */
     fun fail(why: String) { player?.release(); player = null; problem = why; state = State.ERROR }
 
-    fun tick() { player?.takeIf { state == State.PLAYING }?.let { positionMs = runCatching { it.currentPosition }.getOrDefault(positionMs) } }
+    fun tick() {
+        val p = player?.takeIf { state == State.PLAYING } ?: return
+        val sourcePosition = runCatching { p.currentPosition }.getOrNull() ?: return
+        positionMs = (sourcePosition - clipStartMs).coerceIn(0, durationMs)
+        if (trimmedEndMs?.let { sourcePosition >= it } == true) {
+            p.pause()
+            state = State.ENDED
+        }
+    }
 
     fun release() {
         player?.release(); player = null
@@ -257,7 +301,6 @@ internal fun rememberMediaControl(img: SlideImage, deckDir: File?): MediaControl
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val video = media.kind == SlideMedia.Kind.VIDEO
     val cannotPlay = stringResource(R.string.media_cannot_play, media.name)
     val notFound = stringResource(R.string.media_not_found, media.name)
     fun play() {
@@ -265,7 +308,7 @@ internal fun rememberMediaControl(img: SlideImage, deckDir: File?): MediaControl
             MediaPlayback.State.IDLE, MediaPlayback.State.ERROR -> scope.launch {
                 playback.preparing()
                 when (val target = MediaSources.locate(context, media, deckDir)) {
-                    is MediaTarget.Local -> playback.start(target.file, video)
+                    is MediaTarget.Local -> playback.start(target.file, media)
                     is MediaTarget.Missing -> playback.fail(notFound)
                     // The browser plays it: nothing plays here (back as it was, for another tap).
                     is MediaTarget.Web -> runCatching {
@@ -315,47 +358,59 @@ internal fun mediaLabels(control: MediaControl): MediaLabels {
  */
 @androidx.compose.runtime.NonSkippableComposable
 @Composable
-internal fun MediaFrame(img: SlideImage, control: MediaControl, modifier: Modifier, progress: Boolean = true, badgeLabel: String? = null) {
+internal fun MediaFrame(
+    img: SlideImage, control: MediaControl, modifier: Modifier, progress: Boolean = true,
+    badgeLabel: String? = null, showIdleBadge: Boolean = true,
+) {
     val playback = control.playback
     val state = playback.state
     val video = control.video
     Box(modifier) {
-        // The video's frames, under its poster until the first is drawn; cropped and mirrored as the picture is.
-        val showsVideo = video && state != MediaPlayback.State.IDLE && state != MediaPlayback.State.ERROR
-        if (showsVideo) AndroidView(
-            factory = { ctx ->
-                TextureView(ctx).apply {
-                    isOpaque = false
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) { playback.attach(st); crop(this@apply, img) }
-                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) = crop(this@apply, img)
-                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { playback.attach(null); return true }
-                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+        Box(Modifier.matchParentSize().slidePictureStyle(img.pictureStyle)) {
+            // The video's frames, under its poster until the first is drawn; cropped and mirrored as the picture is.
+            val showsVideo = video && state != MediaPlayback.State.IDLE && state != MediaPlayback.State.ERROR
+            if (showsVideo) AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).apply {
+                        isOpaque = false
+                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) { playback.attach(st); crop(this@apply, img) }
+                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) = crop(this@apply, img)
+                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { playback.attach(null); return true }
+                            override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                        }
                     }
-                }
-            },
-            modifier = Modifier.matchParentSize().graphicsLayer(scaleX = if (img.flipH) -1f else 1f, scaleY = if (img.flipV) -1f else 1f),
-        )
-        if (!showsVideo || !playback.rendering) SlideImageView(img, Modifier.matchParentSize(), badge = false)
+                },
+                modifier = Modifier.matchParentSize().graphicsLayer(scaleX = if (img.flipH) -1f else 1f, scaleY = if (img.flipV) -1f else 1f),
+            )
+            if (!showsVideo || !playback.rendering) SlideImageView(img, Modifier.matchParentSize(), badge = false, decorate = false)
+        }
         // The badge: what a tap does (play, or pause a sound; a playing video shows none), or that it is getting ready.
         val glyph = when (state) {
             MediaPlayback.State.PREPARING -> MediaGlyph.BUSY
             MediaPlayback.State.PLAYING -> if (video) null else MediaGlyph.PAUSE
             MediaPlayback.State.PAUSED, MediaPlayback.State.ENDED -> MediaGlyph.PLAY
             MediaPlayback.State.ERROR -> MediaGlyph.ERROR
-            MediaPlayback.State.IDLE -> if (video) MediaGlyph.PLAY else MediaGlyph.SPEAKER
+            MediaPlayback.State.IDLE -> when {
+                !video -> MediaGlyph.SPEAKER
+                showIdleBadge -> MediaGlyph.PLAY
+                else -> null
+            }
         }
         if (glyph != null) MediaBadge(glyph, badgeLabel, Modifier.matchParentSize())
         // How far it has played: a line along its foot, and its clock.
         if (progress && (state == MediaPlayback.State.PLAYING || state == MediaPlayback.State.PAUSED)) {
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x66000000))) {
-                Box(Modifier.fillMaxWidth(playback.fraction).height(4.dp).background(Color.White))
+            val viewport = SlidePictureStyle(cornerFraction = img.pictureStyle.cornerFraction)
+            Box(Modifier.matchParentSize().slidePictureStyle(viewport)) {
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x66000000))) {
+                    Box(Modifier.fillMaxWidth(playback.fraction).height(4.dp).background(Color.White))
+                }
+                Text(
+                    playback.clock, color = Color.White, fontSize = 11.sp, maxLines = 1,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 10.dp)
+                        .clip(RoundedCornerShape(4.dp)).background(Color(0x99000000)).padding(horizontal = 5.dp, vertical = 1.dp),
+                )
             }
-            Text(
-                playback.clock, color = Color.White, fontSize = 11.sp, maxLines = 1,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 10.dp)
-                    .clip(RoundedCornerShape(4.dp)).background(Color(0x99000000)).padding(horizontal = 5.dp, vertical = 1.dp),
-            )
         }
         // Why it does not play, under the picture (a sound's icon is too small to hold it).
         playback.problem?.let { why ->
@@ -369,18 +424,28 @@ internal fun MediaFrame(img: SlideImage, control: MediaControl, modifier: Modifi
 }
 
 /**
- * A slide picture as the show presents it: a video or sound plays where it sits when it is tapped
- * (tapped again, it pauses; at its end, a tap plays it again). [autoPlay] starts it at once (the
- * show's dev hook). A picture without media is just the picture.
+ * A slide picture in the show. Autoplay cues run after the slide settles. Tapping media plays or
+ * pauses it, or replays it at the end. Departing slides draw the poster during their transition.
  */
 @androidx.compose.runtime.NonSkippableComposable
 @Composable
-internal fun PlayableSlideImage(img: SlideImage, deckDir: File?, modifier: Modifier, autoPlay: Boolean = false) {
-    val control = rememberMediaControl(img, deckDir) ?: return SlideImageView(img, modifier)
-    LaunchedEffect(autoPlay) { if (autoPlay) control.play() }
+internal fun PlayableSlideImage(
+    img: SlideImage, deckDir: File?, modifier: Modifier, active: Boolean, autoPlayDelayMs: Int?,
+) {
+    if (img.media == null || !active) return SlideImageView(img, modifier, badge = false)
+    val control = rememberMediaControl(img, deckDir) ?: return
+    LaunchedEffect(autoPlayDelayMs, control.playback) {
+        if (autoPlayDelayMs != null && !control.onWeb) {
+            delay(autoPlayDelayMs.toLong())
+            if (control.playback.state == MediaPlayback.State.IDLE) control.play()
+        }
+    }
     val labels = mediaLabels(control)
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
     MediaFrame(img, control, modifier.semantics { contentDescription = labels.name; stateDescription = labels.status; role = Role.Button }
-        .clickable(onClickLabel = labels.action) { control.play() })
+        .hoverable(interactions).clickable(onClickLabel = labels.action) { control.play() },
+        showIdleBadge = control.media.autoPlayDelayMs != null || hovered)
 }
 
 /**

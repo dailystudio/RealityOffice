@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">เปิดออก</string>
     <string name="transition_random_bars">แถบสุ่ม</string>
     <string name="transition_shape">รูปร่าง</string>
+    <string name="transition_morph">มอร์ฟ</string>
     <string name="dir_horizontal_out">แนวนอนออก</string>
     <string name="dir_horizontal_in">แนวนอนเข้า</string>
     <string name="dir_vertical_out">แนวตั้งออก</string>

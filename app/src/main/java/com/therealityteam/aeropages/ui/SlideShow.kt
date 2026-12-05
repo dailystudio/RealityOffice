@@ -3,7 +3,9 @@ package com.therealityteam.aeropages.ui
 import androidx.compose.animation.core.animateFloat
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -56,6 +58,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
@@ -65,6 +69,7 @@ import com.therealityteam.aeropages.model.AnimTimeline
 import com.therealityteam.aeropages.model.Slide
 import com.therealityteam.aeropages.model.SlideLayout
 import com.therealityteam.aeropages.model.SlideTransition
+import com.therealityteam.aeropages.model.SlideMedia
 import androidx.compose.ui.res.stringResource
 import com.therealityteam.aeropages.R
 import java.util.Locale
@@ -78,9 +83,12 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                        autoPlayMedia: Boolean = false, custom: String? = null, presenter: Boolean = false, onExit: () -> Unit) {
     val slides = editor.presentation.slides
     val setup = editor.presentation.show
-    // The slides played, in order: Set Up's (a range, a custom show, the visible slides), a custom show picked to play,
-    // or — From Current Slide — the current slide and the visible slides after it.
-    val plan = remember { com.therealityteam.aeropages.model.ShowPlan.of(editor.presentation, fromSlide = if (fromStart || rehearse) null else editor.current, custom = custom) }
+    val startSlide = remember { editor.current.takeUnless { fromStart || rehearse } }
+    val plan = remember {
+        val forwardPlan = com.therealityteam.aeropages.model.ShowPlan.of(editor.presentation, fromSlide = startSlide, custom = custom)
+        // From Current Slide still lets Previous reach the visible slides before the starting slide.
+        if (startSlide == null) forwardPlan else slides.indices.filter { it < startSlide && !slides[it].hidden } + forwardPlan
+    }
     // At a kiosk the show loops, goes on by its timings and takes no clicks (links and the exit aside).
     val kiosk = setup.type == com.therealityteam.aeropages.model.ShowType.KIOSK && !rehearse
     val loop = editor.presentation.loopShow || kiosk
@@ -89,10 +97,15 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
         while (i in slides.indices && slides[i].hidden) i += dir
         return i.coerceIn(0, slides.lastIndex)
     }
-    var index by remember { mutableIntStateOf(plan.firstOrNull() ?: 0) }
+    var index by remember { mutableIntStateOf(startSlide ?: plan.firstOrNull() ?: 0) }
     /** The plan's slide after (or before) [i] — a slide off the plan (reached by a link) goes on in the deck's order. */
     fun planNext(i: Int): Int? = plan.indexOf(i).let { at -> if (at >= 0) plan.getOrNull(at + 1) else plan.firstOrNull { it > i } }
     fun planPrev(i: Int): Int? = plan.indexOf(i).let { at -> if (at >= 0) plan.getOrNull(at - 1) else plan.lastOrNull { it < i } }
+    fun transitionSlide(from: Int, to: Int): Slide? {
+        val outgoing = slides.getOrNull(from)
+        // Previous traverses the same Morph in the opposite direction.
+        return if (outgoing?.transition == SlideTransition.MORPH && planPrev(from) == to) outgoing else slides.getOrNull(to)
+    }
     /** The clicks slide [i]'s animations take (its timeline's steps after the one that starts with it); none with animations off. */
     fun clicksOf(i: Int) = if (!setup.animations && !rehearse) 0 else AnimTimeline.of(slides.getOrNull(i) ?: Slide()).clicks
     // How many of the slide's click steps have played (0: what starts with the slide), and whether
@@ -120,7 +133,7 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
         val ni = planNext(index)
         when {
             ni != null -> { index = ni; step = 0 }
-            loop -> { index = plan.firstOrNull() ?: 0; step = 0 }
+            loop -> { index = startSlide ?: plan.firstOrNull() ?: 0; step = 0 }
             // A rehearsal ends at once (its timings are what it was for); a show ends on the black screen first.
             rehearse -> finishShow()
             else -> ended = true
@@ -218,19 +231,26 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
 
         // The folder linked videos and sounds are looked for in (next to the presentation).
         val deckDir = remember(editor.presentation.sourcePath) { editor.presentation.sourcePath?.let { java.io.File(it).parentFile } }
-        AnimatedContent(
-            targetState = index,
+        val slideChange = updateTransition(index, label = "slide")
+        val segment = slideChange.segment
+        val morphMs = transitionSlide(segment.initialState, segment.targetState)
+            ?.takeIf { it.transition == SlideTransition.MORPH }?.transitionSpeed?.ms
+        val stageCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        val stage = remember { { stageCoordinates[0] } }
+        SharedTransitionLayout(Modifier.onGloballyPositioned { stageCoordinates[0] = it }) {
+        val shared = this
+        slideChange.AnimatedContent(
             transitionSpec = {
-                val target = slides.getOrNull(targetState)
-                val t = target?.transition ?: SlideTransition.NONE
-                val d = (target?.transitionSpeed ?: com.therealityteam.aeropages.model.TransitionSpeed.MEDIUM).ms
-                SlideTransitions.spec(t, target?.transitionDir ?: com.therealityteam.aeropages.model.TransitionDir.DEFAULT, d, targetState >= initialState)
+                val effect = transitionSlide(initialState, targetState)
+                val t = effect?.transition ?: SlideTransition.NONE
+                val d = (effect?.transitionSpeed ?: com.therealityteam.aeropages.model.TransitionSpeed.MEDIUM).ms
+                SlideTransitions.spec(t, effect?.transitionDir ?: com.therealityteam.aeropages.model.TransitionDir.DEFAULT, d, targetState >= initialState)
             },
-            label = "slide",
         ) { i ->
             val slide = slides.getOrNull(i) ?: Slide()
+            val morph = rememberSlideMorph(shared, this, slide, morphMs, editor.revision, stage)
             // A drawn transition (random bars, a shape, a wheel, a dissolve) reveals the arriving slide as it runs.
-            val reveal = if (SlideTransitions.drawn(slide.transition)) {
+            val reveal = if (morphMs == null && SlideTransitions.drawn(slide.transition)) {
                 val ms = slide.transitionSpeed.ms
                 val progress = transition.animateFloat(transitionSpec = { tween(ms, easing = androidx.compose.animation.core.LinearEasing) }, label = "reveal") { state ->
                     if (state == androidx.compose.animation.EnterExitState.Visible) 1f else 0f
@@ -245,6 +265,7 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                 val shownWidth = minOf(maxWidth, maxHeight * aspect) * 0.94f
                 Box(
                     Modifier.width(shownWidth).aspectRatio(aspect).clip(RoundedCornerShape(8.dp))
+                        .then(morph.frameModifier)
                         .slideBackground(editor.presentation, slide),
                 ) { AtSlideScale(editor.presentation.slideSize.widthPt, shownWidth) {
                 SlideDesignLayer(editor.presentation, slide)
@@ -264,10 +285,11 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                     val hasBody = slide.body.text.isNotBlank()
                     // Read-only free shapes, each drawn as its animations have it at this step.
                     val density = androidx.compose.ui.platform.LocalDensity.current
-                    slide.shapes.filterNot { it.hidden }.forEach { sh ->
+                    slide.shapes.filterNot { it.hidden }.forEachIndexed { order, sh ->
                         // Drawn as the editor and the PDF draw it; a line gets room round it (a level one has no height).
                         val pad = if (sh.type == com.therealityteam.aeropages.model.ShapeType.LINE) 8.dp else 0.dp
-                        ShowElement(timeline, sh.box, shownStep, play, Modifier.offset(x = showW * sh.xPct - pad, y = showH * sh.yPct - pad)) {
+                        val position = with(morph) { Modifier.offset(x = showW * sh.xPct - pad, y = showH * sh.yPct - pad).element(sh, order.toFloat()) }
+                        ShowElement(timeline, sh.box, shownStep, play, position) {
                             // A shape with a click of its own takes the tap and does it (PowerPoint's action button).
                             val click = sh.action
                             Box(
@@ -305,38 +327,53 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                             slideBaseStyle(slide.body, editor.presentation.bodyTextOn(slide)), Modifier.fillMaxWidth())
                     }
                     // Placeholders without a frame flow per the layout; framed ones sit at their frame.
+                    val titleLayer = slide.shapes.size.toFloat() + 1f
+                    val bodyLayer = titleLayer + 1f
                     Box(Modifier.fillMaxSize().padding(48.dp)) {
                     val centerTitle = slide.layout == SlideLayout.TITLE || slide.layout == SlideLayout.SECTION
                     Column(Modifier.fillMaxSize(), verticalArrangement = if (centerTitle) Arrangement.Center else Arrangement.spacedBy(20.dp)) {
-                        if (hasTitle && titleFrame == null) ShowElement(timeline, slide.title, shownStep, play) { titleText() }
-                        if (hasBody && bodyFrame == null) ShowElement(timeline, slide.body, shownStep, play) { bodyText() }
+                        if (hasTitle && titleFrame == null) ShowElement(timeline, slide.title, shownStep, play, with(morph) { Modifier.element(slide.title, titleLayer) }) { titleText() }
+                        if (hasBody && bodyFrame == null) ShowElement(timeline, slide.body, shownStep, play, with(morph) { Modifier.element(slide.body, bodyLayer) }) { bodyText() }
                     }
                     }
                     if (hasTitle && titleFrame != null) {
-                        ShowElement(timeline, slide.title, shownStep, play, Modifier.offset(x = showW * titleFrame.xPct, y = showH * titleFrame.yPct)) {
+                        val position = with(morph) { Modifier.offset(x = showW * titleFrame.xPct, y = showH * titleFrame.yPct).element(slide.title, titleLayer) }
+                        ShowElement(timeline, slide.title, shownStep, play, position) {
                             Box(Modifier.size(width = showW * titleFrame.wPct, height = showH * titleFrame.hPct).padding(horizontal = 6.dp, vertical = 4.dp), contentAlignment = Alignment.CenterStart) { titleText() }
                         }
                     }
                     if (hasBody && bodyFrame != null) {
-                        ShowElement(timeline, slide.body, shownStep, play, Modifier.offset(x = showW * bodyFrame.xPct, y = showH * bodyFrame.yPct)) {
+                        val position = with(morph) { Modifier.offset(x = showW * bodyFrame.xPct, y = showH * bodyFrame.yPct).element(slide.body, bodyLayer) }
+                        ShowElement(timeline, slide.body, shownStep, play, position) {
                             Box(Modifier.size(width = showW * bodyFrame.wPct, height = showH * bodyFrame.hPct).padding(horizontal = 6.dp, vertical = 4.dp), contentAlignment = Alignment.TopStart) { bodyText() }
                         }
                     }
-                    // Pictures: positioned like shapes, above the placeholders (spTree order). A video or a sound plays when tapped.
+                    // Keep the posters available for Morph until the new slide settles.
+                    val slideSettled = i == index && slideChange.currentState == i && slideChange.targetState == i
                     val autoPlayed = if (autoPlayMedia && i == index) slide.images.firstOrNull { it.media != null } else null
-                    slide.images.filterNot { it.hidden }.forEach { img ->
-                        ShowElement(timeline, img, shownStep, play, Modifier.offset(x = showW * img.xPct, y = showH * img.yPct)) {
+                    slide.images.filterNot { it.hidden }.forEachIndexed { order, img ->
+                        val position = Modifier.offset(x = showW * img.xPct, y = showH * img.yPct)
+                        val layer = bodyLayer + 1f + order
+                        val picturePosition = with(morph) { position.element(img, layer) }
+                        ShowElement(timeline, img, shownStep, play, picturePosition) {
                             // A picture with a click of its own does it (a video or sound plays instead).
                             val click = img.action?.takeIf { img.media == null && i == index }
                             PlayableSlideImage(img, deckDir, Modifier.size(width = showW * img.wPct, height = showH * img.hPct).graphicsLayer(rotationZ = img.rotationDeg)
                                 .then(if (click != null) Modifier.clickable { follow(click) } else Modifier)
                                 .onPointerOver(img.hoverAction.takeIf { img.media == null && i == index }, ::follow),
-                                autoPlay = img === autoPlayed)
+                                active = i == index,
+                                autoPlayDelayMs = when {
+                                    !slideSettled -> null
+                                    img === autoPlayed -> 0
+                                    img.media?.kind == SlideMedia.Kind.VIDEO -> img.media?.autoPlayDelayMs
+                                    else -> null
+                                })
                         }
                     }
                 }
                 } }
             }
+        }
         }
 
 
@@ -379,9 +416,9 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                 .background(ShowColors.bar).padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Where the show is: the slide's place in what it plays (its number in the deck when a link left the plan).
+            // From Current Slide uses deck numbers. Custom and range shows use positions in their plan.
             val at = plan.indexOf(index)
-            val place = if (at >= 0) "${at + 1} / ${plan.size}" else "${index + 1} / ${slides.size}"
+            val place = if (startSlide == null && at >= 0) "${at + 1} / ${plan.size}" else "${index + 1} / ${slides.size}"
             if (!kiosk) ShowButton("ic_chevron_left", stringResource(R.string.nav_previous), { prev() })
             Text(place, style = AeroType.body, color = ShowColors.ink, modifier = Modifier.padding(horizontal = 6.dp))
             if (!kiosk) ShowButton("ic_chevron_right", stringResource(R.string.nav_next), { next() })

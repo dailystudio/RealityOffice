@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">アンカバー</string>
     <string name="transition_random_bars">ランダムストライプ</string>
     <string name="transition_shape">図形</string>
+    <string name="transition_morph">変形</string>
     <string name="dir_horizontal_out">中央から上下へ</string>
     <string name="dir_horizontal_in">上下から中央へ</string>
     <string name="dir_vertical_out">中央から左右へ</string>

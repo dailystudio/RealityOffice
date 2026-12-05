@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">Odkrycie</string>
     <string name="transition_random_bars">Losowe paski</string>
     <string name="transition_shape">Kształt</string>
+    <string name="transition_morph">Morfing</string>
     <string name="dir_horizontal_out">Poziomo na zewnątrz</string>
     <string name="dir_horizontal_in">Poziomo do wewnątrz</string>
     <string name="dir_vertical_out">Pionowo na zewnątrz</string>

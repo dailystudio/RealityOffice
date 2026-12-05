@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">揭开</string>
     <string name="transition_random_bars">随机线条</string>
     <string name="transition_shape">形状</string>
+    <string name="transition_morph">平滑</string>
     <string name="dir_horizontal_out">中央向上下展开</string>
     <string name="dir_horizontal_in">上下向中央收缩</string>
     <string name="dir_vertical_out">中央向左右展开</string>

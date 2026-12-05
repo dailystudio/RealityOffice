@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">Açığa Çıkarma</string>
     <string name="transition_random_bars">Rastgele Çubuklar</string>
     <string name="transition_shape">Şekil</string>
+    <string name="transition_morph">Dönüşüm</string>
     <string name="dir_horizontal_out">Yatay Dışarı</string>
     <string name="dir_horizontal_in">Yatay İçeri</string>
     <string name="dir_vertical_out">Dikey Dışarı</string>

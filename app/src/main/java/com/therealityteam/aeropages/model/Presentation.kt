@@ -440,7 +440,7 @@ data class AxisFormat(val min: Double?, val max: Double?, val major: Double?, va
 }
 
 /** Per-slide transition used when advancing in the slideshow. */
-enum class SlideTransition { NONE, FADE, PUSH, ZOOM, COVER, WIPE, SPLIT, DISSOLVE, CUT, WHEEL, UNCOVER, RANDOM_BARS, SHAPE }
+enum class SlideTransition { NONE, MORPH, FADE, PUSH, ZOOM, COVER, WIPE, SPLIT, DISSOLVE, CUT, WHEEL, UNCOVER, RANDOM_BARS, SHAPE }
 
 /**
  * Which way a transition goes (PowerPoint's Effect Options): the side a push, wipe, cover or uncover comes from; a split's
@@ -469,6 +469,26 @@ enum class TransitionDir {
 /** How long a slide transition takes: `p:transition@spd`, the schema's fast 0.5 s, medium 0.75 s and slow 1 s. */
 enum class TransitionSpeed(val ms: Int) { SLOW(1000), MEDIUM(750), FAST(500) }
 
+/** Effects attached to a picture's frame, independently of the source crop. */
+data class SlidePictureStyle(
+    val cornerFraction: Float = 0f,
+    val outline: PictureOutline? = null,
+    val reflection: PictureReflection? = null,
+)
+
+data class PictureOutline(val widthPt: Float, val color: Long)
+
+/** A vertically mirrored picture below its frame, with an opacity ramp down the reflection. */
+data class PictureReflection(
+    val distancePt: Float,
+    val scale: Float,
+    val startAlpha: Float,
+    val endAlpha: Float,
+    val startPosition: Float,
+    val endPosition: Float,
+    val blurPt: Float = 0f,
+)
+
 /**
  * A picture placed on a slide. [xPct]/[yPct]/[wPct]/[hPct] are fractions of the slide (the
  * PresentationML `a:xfrm`, like shapes); [widthPt]/[heightPt] are the source bitmap's pixel
@@ -495,6 +515,7 @@ class SlideImage(
 ) : Croppable, AnimTarget, SlideObject {
     override var objectName: String? = null
     override var hidden: Boolean = false
+    var pictureStyle: SlidePictureStyle = SlidePictureStyle()
     /** Source bitmap aspect (width / height); 4:3 when unknown. */
     val aspect: Float get() = if (widthPt > 0f && heightPt > 0f) widthPt / heightPt else 4f / 3f
     /** The aspect of the part the crop leaves. */
@@ -504,7 +525,9 @@ class SlideImage(
     var hoverAction: String? = null
 
     fun copyOf(): SlideImage = SlideImage(data, mime, widthPt, heightPt, xPct, yPct, wPct, hPct, anims.mapTo(mutableListOf()) { it.copyOf() }, cropL, cropT, cropR, cropB, shadow,
-        rotationDeg, flipH, flipV, media, action, altText, decorative).also { it.objectName = objectName; it.hidden = hidden; it.hoverAction = hoverAction }
+        rotationDeg, flipH, flipV, media, action, altText, decorative).also {
+            it.objectName = objectName; it.hidden = hidden; it.hoverAction = hoverAction; it.pictureStyle = pictureStyle
+        }
 }
 
 /**
@@ -512,7 +535,14 @@ class SlideImage(
  * whose media is [data] in the file, or a file or address it links to ([link]) — named [name], of type
  * [mime]. AeroDesk shows it as that picture marked as media, and writes it back as it came.
  */
-class SlideMedia(val kind: Kind, val mime: String, val data: ByteArray?, val link: String?, val name: String) {
+class SlideMedia(
+    val kind: Kind, val mime: String, val data: ByteArray?, val link: String?, val name: String,
+    /** Milliseconds trimmed from the beginning and end of the source file. */
+    val trimStartMs: Int = 0,
+    val trimTailMs: Int = 0,
+    /** Delay after entering the slide, or null when playback requires a tap. */
+    val autoPlayDelayMs: Int? = if (kind == Kind.VIDEO) 0 else null,
+) {
     enum class Kind { VIDEO, AUDIO }
 }
 

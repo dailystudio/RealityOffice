@@ -32,9 +32,8 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * In the show, a slide's video or sound plays when tapped — from the copy the presentation holds, or
- * a linked file next to it — pauses when tapped again, and a missing one says so; a tap anywhere else
- * still turns the page. The clips are the test APK's assets (tools/make-test-media.sh).
+ * In the show, local videos start when their slide is shown, media responds to taps, and a missing
+ * file reports an error. The clips are the test APK's assets (tools/make-test-media.sh).
  *
  *   ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.therealityteam.aeropages.SlideMediaPlaybackTest
  */
@@ -62,7 +61,8 @@ class SlideMediaPlaybackTest {
         val deck = Presentation(mutableListOf(
             slide(SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", asset("clip.mp4"), null, "clip.mp4"), poster),
             slide(SlideMedia(SlideMedia.Kind.AUDIO, "audio/mp4", asset("tone.m4a"), null, "tone.m4a"), poster, 0.15f, 0.2f),
-            slide(SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", null, "C:\\Users\\someone\\Videos\\linked.mp4", "linked.mp4"), poster),
+            slide(SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", null, "C:\\Users\\someone\\Videos\\linked.mp4", "linked.mp4",
+                trimStartMs = 1_000, trimTailMs = 2_000), poster),
             slide(SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", null, "missing.mp4", "missing.mp4"), poster),
         ))
         deck.sourcePath = File(dir, "deck.pptx").path
@@ -116,9 +116,8 @@ class SlideMediaPlaybackTest {
     }
 
     @Test
-    fun aVideoPlaysPausesAndPlaysOnWhenTapped() {
+    fun aVideoStartsOnEntryAndPausesAndResumesWhenTapped() {
         val video = media(str(R.string.a11y_media_video, "clip.mp4"))
-        click(video)
         waitFor(video and state(str(R.string.media_state_playing)))
         // A tap pauses it (in the slow test window a tap may come only after its end, and play it again: tapped till it pauses).
         clickUntil(video, video and state(str(R.string.media_state_paused)))
@@ -144,23 +143,22 @@ class SlideMediaPlaybackTest {
         // A link made on another computer: the file of its name beside the deck plays.
         next()
         val linked = media(str(R.string.a11y_media_video, "linked.mp4"))
-        click(linked)
         waitFor(linked and state(str(R.string.media_state_playing)))
+        waitFor(hasText(" / 0:05", substring = true))
     }
 
     @Test
     fun aMissingFileSaysSoAndATapBesideAPictureTurnsThePage() {
         repeat(3) { next() }
         waitFor(hasText("4 / 4"))
-        click(media(str(R.string.a11y_media_video, "missing.mp4")))
         waitFor(hasText(str(R.string.media_not_found, "missing.mp4")))
         // The left third, at its top corner (off the slide's picture): back a page.
-        rule.onNode(hasContentDescription(str(R.string.a11y_previous_slide))).performTouchInput { click(Offset(20f, 20f)) }
+        rule.onRoot().performTouchInput { click(Offset(20f, 20f)) }
         waitFor(hasText("3 / 4"))
-        // A tap on the picture plays it instead of turning the page.
+        // A tap on the playing picture pauses it instead of turning the page.
         val linked = media(str(R.string.a11y_media_video, "linked.mp4"))
-        click(linked)
         waitFor(linked and state(str(R.string.media_state_playing)))
+        clickUntil(linked, linked and state(str(R.string.media_state_paused)))
         waitFor(hasText("3 / 4"))
     }
 

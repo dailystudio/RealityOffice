@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">벗기기</string>
     <string name="transition_random_bars">임의 막대</string>
     <string name="transition_shape">도형</string>
+    <string name="transition_morph">모핑</string>
     <string name="dir_horizontal_out">가로 바깥쪽</string>
     <string name="dir_horizontal_in">가로 안쪽</string>
     <string name="dir_vertical_out">세로 바깥쪽</string>

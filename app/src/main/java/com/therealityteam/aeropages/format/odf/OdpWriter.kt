@@ -721,7 +721,7 @@ object OdpWriter {
             }
             var reverse = false
             val smil = when (transition) {
-                com.therealityteam.aeropages.model.SlideTransition.FADE -> "fade" to "crossfade"
+                com.therealityteam.aeropages.model.SlideTransition.FADE, com.therealityteam.aeropages.model.SlideTransition.MORPH -> "fade" to "crossfade"
                 com.therealityteam.aeropages.model.SlideTransition.PUSH -> "pushWipe" to from()
                 com.therealityteam.aeropages.model.SlideTransition.ZOOM -> { reverse = d == com.therealityteam.aeropages.model.TransitionDir.OUT; "irisWipe" to "rectangle" }
                 com.therealityteam.aeropages.model.SlideTransition.COVER -> "slideWipe" to from()

@@ -6,7 +6,10 @@ import com.therealityteam.aeropages.format.odf.OdpReader
 import com.therealityteam.aeropages.format.odf.OdpWriter
 import com.therealityteam.aeropages.format.pptx.PptxReader
 import com.therealityteam.aeropages.format.pptx.PptxWriter
+import com.therealityteam.aeropages.model.PictureOutline
+import com.therealityteam.aeropages.model.PictureReflection
 import com.therealityteam.aeropages.model.Presentation
+import com.therealityteam.aeropages.model.SlidePictureStyle
 import com.therealityteam.aeropages.model.Slide
 import com.therealityteam.aeropages.model.SlideImage
 import com.therealityteam.aeropages.model.SlideMedia
@@ -76,6 +79,62 @@ class SlideMediaTest {
         val m = SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", clip, null, "clip.mp4")
         val parts = parts(write(deck(Slide().also { it.images.add(picture(m)) }, Slide().also { it.images.add(picture(m)) })))
         assertEquals(listOf("ppt/media/media1.mp4"), parts.keys.filter { it.endsWith(".mp4") })
+    }
+
+    @Test fun trimmingTheSameVideoOnTwoSlidesKeepsEachRange() {
+        val first = SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", clip, null, "clip.mp4", trimTailMs = 2500)
+        val second = SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", clip, null, "clip.mp4", trimStartMs = 3500)
+        val encoded = write(deck(Slide().also { it.images.add(picture(first)) }, Slide().also { it.images.add(picture(second)) }))
+        assertEquals(listOf("ppt/media/media1.mp4"), parts(encoded).keys.filter { it.endsWith(".mp4") })
+        val restored = PptxReader.read(encoded).slides.map { it.images.single().media!! }
+        assertEquals(listOf(0 to 2500, 3500 to 0), restored.map { it.trimStartMs to it.trimTailMs })
+    }
+
+    @Test fun powerPointPictureFramesAndAutomaticVideoCuesRoundTrip() {
+        val manual = SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", clip, null, "clip.mp4", autoPlayDelayMs = null)
+        val videoSlide = Slide().apply { images += picture(manual) }
+        val posterSlide = Slide().apply {
+            images += picture(manual)
+            images += SlideImage(poster, "image/png", 16f, 9f)
+        }
+        val base = parts(write(deck(videoSlide, posterSlide)))
+        val geometry = """<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 4716"/></a:avLst></a:prstGeom>"""
+        val outline = """<a:ln w="12700"><a:solidFill><a:srgbClr val="DDEEFF"/></a:solidFill></a:ln>"""
+        val reflection = """<a:effectLst><a:reflection blurRad="6350" stA="50000" endA="300" endPos="55500" dist="101600" dir="5400000" sy="-100000"/></a:effectLst>"""
+        val cue = """
+            <p:timing><p:tnLst><p:par><p:cTn id="1" nodeType="tmRoot"><p:childTnLst>
+            <p:seq><p:cTn id="2" nodeType="mainSeq"><p:childTnLst>
+            <p:par><p:cTn id="3"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst><p:childTnLst>
+            <p:par><p:cTn id="4"><p:stCondLst><p:cond delay="250"/></p:stCondLst><p:childTnLst>
+            <p:par><p:cTn id="5" presetClass="mediacall" nodeType="afterEffect"><p:stCondLst><p:cond delay="750"/></p:stCondLst><p:childTnLst>
+            <p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6"/><p:tgtEl><p:spTgt spid="4"/></p:tgtEl></p:cBhvr></p:cmd>
+            </p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>
+            </p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>
+        """.trimIndent()
+        val encoded = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zip ->
+                for ((name, data) in base) {
+                    zip.putNextEntry(ZipEntry(name))
+                    val payload = when (name) {
+                        "ppt/slides/slide1.xml", "ppt/slides/slide2.xml" -> data.decodeToString()
+                            .replace("""<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>""", geometry + outline + reflection)
+                            .let { if (name.endsWith("slide1.xml")) it.replace("</p:sld>", "$cue</p:sld>") else it }
+                            .encodeToByteArray()
+                        else -> data
+                    }
+                    zip.write(payload)
+                    zip.closeEntry()
+                }
+            }
+        }.toByteArray()
+        val expected = SlidePictureStyle(0.04716f, PictureOutline(1f, 0xFFDDEEFF),
+            PictureReflection(8f, 1f, 0.5f, 0.003f, 0f, 0.555f, 0.5f))
+        val imported = PptxReader.read(encoded)
+        for (deck in listOf(imported, PptxReader.read(write(imported)))) {
+            assertEquals(1_000, deck.slides[0].images.single().media?.autoPlayDelayMs)
+            assertNull(deck.slides[1].images.first().media?.autoPlayDelayMs)
+            assertEquals(listOf(expected, expected, expected), deck.slides.flatMap { it.images }.map { it.pictureStyle })
+        }
     }
 
     @Test fun aDeckWithItsVideosKeptIsNotFlaggedButATransitionSoundIs() {

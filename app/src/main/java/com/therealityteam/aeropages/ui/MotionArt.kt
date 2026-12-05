@@ -96,6 +96,12 @@ internal fun DrawScope.transitionArt(t: SlideTransition, accent: Color) {
             drawRoundRect(Brush.horizontalGradient(listOf(newC.copy(alpha = 0.1f), newC)), Offset.Zero, Size(w, h), r)
             lines(0f, 0f, w, h, ink)
         }
+        SlideTransition.MORPH -> {
+            slide(0f, 0f, w, h, newC)
+            slide(w * 0.12f, h * 0.5f, w * 0.24f, h * 0.28f, ink.copy(alpha = 0.5f))
+            slide(w * 0.6f, h * 0.19f, w * 0.3f, h * 0.47f, PAPER)
+            arrow(Offset(w * 0.36f, h * 0.61f), Offset(w * 0.57f, h * 0.44f), Color.White)
+        }
         SlideTransition.PUSH -> {
             slide(-w * 0.45f, 0f, w, h, OLD); slide(w * 0.55f, 0f, w, h, newC); lines(w * 0.55f, 0f, w, h, ink)
             arrow(Offset(w * 0.9f, h / 2), Offset(w * 0.62f, h / 2), Color.White)
@@ -295,6 +301,7 @@ private fun dirName(d: TransitionDir): String = stringResource(when (d) {
 @Composable
 internal fun transitionName(t: SlideTransition): String = stringResource(when (t) {
     SlideTransition.NONE -> R.string.transition_none
+    SlideTransition.MORPH -> R.string.transition_morph
     SlideTransition.FADE -> R.string.anim_fade
     SlideTransition.PUSH -> R.string.transition_push
     SlideTransition.ZOOM -> R.string.anim_zoom

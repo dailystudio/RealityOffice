@@ -5,6 +5,8 @@ import com.therealityteam.aeropages.model.ChartType
 import com.therealityteam.aeropages.model.Presentation
 import com.therealityteam.aeropages.model.under
 import com.therealityteam.aeropages.model.Slide
+import com.therealityteam.aeropages.model.SlideImage
+import com.therealityteam.aeropages.model.SlideMedia
 import java.io.OutputStream
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -471,6 +473,7 @@ object PptxWriter {
         append("""<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>""")
         // Every element's effects with the id it is written under; the timing orders them.
         val anims = ArrayList<AnimSpec>()
+        val videoStarts = linkedMapOf<Int, Int>()
         fun animated(id: Int, target: com.therealityteam.aeropages.model.AnimTarget, kind: BuildKind) =
             target.anims.forEach { anims.add(AnimSpec(id, target, it, kind)) }
         // Placeholder geometry: the box's own frame, else where the flow layout shows it. A blank
@@ -507,12 +510,20 @@ object PptxWriter {
             else {
                 // A video or sound: a click plays it (ppaction://media); a:videoFile / a:audioFile links it, p14:media holds the file's copy.
                 val tag = if (m.media.kind == com.therealityteam.aeropages.model.SlideMedia.Kind.AUDIO) "audioFile" else "videoFile"
-                val embed = m.embedRid?.let { """<p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DA1D04AE1C2}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="$it"/></p:ext></p:extLst>""" } ?: ""
+                val embed = m.embedRid?.let { rid ->
+                    val trim = m.media
+                    val content = if (trim.trimStartMs == 0 && trim.trimTailMs == 0) "/>"
+                        else """><p14:trim st="${trim.trimStartMs}" end="${trim.trimTailMs}"/></p14:media>"""
+                    """<p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DA1D04AE1C2}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="$rid"$content</p:ext></p:extLst>"""
+                } ?: ""
                 append("""<p:pic><p:nvPicPr><p:cNvPr id="$id" name="${esc(m.media.name)}"${if (img.hidden) """ hidden="1"""" else ""}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>""")
                 append("""<p:nvPr>${if (img === taker) CONTENT_PH else ""}<a:$tag r:link="${m.linkRid}"/>$embed</p:nvPr></p:nvPicPr>""")
             }
             append("""<p:blipFill>$blip${com.therealityteam.aeropages.format.PictureCrop.srcRect(img)}<a:stretch><a:fillRect/></a:stretch></p:blipFill>""")
-            append("""<p:spPr><a:xfrm${turnAttrs(img)}><a:off x="$x" y="$y"/><a:ext cx="$cx" cy="$cy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${effectXml(img.shadow)}</p:spPr></p:pic>""")
+            append("""<p:spPr><a:xfrm${turnAttrs(img)}><a:off x="$x" y="$y"/><a:ext cx="$cx" cy="$cy"/></a:xfrm>${pictureStyleXml(img)}</p:spPr></p:pic>""")
+            if (m?.media?.kind == SlideMedia.Kind.VIDEO) {
+                m.media.autoPlayDelayMs?.let { videoStarts[id] = it }
+            }
             animated(id, img, BuildKind.PICTURE)
         }
         // Grouped shapes go inside one <p:grpSp> whose child space equals the slide space (chOff/chExt = off/ext),
@@ -571,6 +582,7 @@ object PptxWriter {
             else -> "l"
         }
         val effect = when (slide.transition) {
+            com.therealityteam.aeropages.model.SlideTransition.MORPH -> """<p159:morph option="byObject"/>"""
             com.therealityteam.aeropages.model.SlideTransition.FADE -> "<p:fade/>"
             com.therealityteam.aeropages.model.SlideTransition.PUSH -> """<p:push dir="$side"/>"""
             com.therealityteam.aeropages.model.SlideTransition.ZOOM -> """<p:zoom dir="${if (dir == com.therealityteam.aeropages.model.TransitionDir.OUT) "out" else "in"}"/>"""
@@ -589,9 +601,13 @@ object PptxWriter {
             com.therealityteam.aeropages.model.SlideTransition.WHEEL -> """<p:wheel spokes="4"/>"""
             com.therealityteam.aeropages.model.SlideTransition.NONE -> null
         }
-        if (effect != null) append("""<p:transition$spd$adv>$effect</p:transition>""")
+        if (slide.transition == com.therealityteam.aeropages.model.SlideTransition.MORPH) {
+            append("""<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">""")
+            append("""<mc:Choice xmlns:p159="http://schemas.microsoft.com/office/powerpoint/2015/09/main" Requires="p159"><p:transition$spd$adv>$effect</p:transition></mc:Choice>""")
+            append("""<mc:Fallback><p:transition$spd$adv><p:fade/></p:transition></mc:Fallback></mc:AlternateContent>""")
+        } else if (effect != null) append("""<p:transition$spd$adv>$effect</p:transition>""")
         else if (adv.isNotEmpty()) append("""<p:transition$adv/>""")
-        if (anims.isNotEmpty()) append(timingXml(anims))
+        if (anims.isNotEmpty() || videoStarts.isNotEmpty()) append(timingXml(anims, videoStarts))
         append("""</p:sld>""")
     }
 
@@ -750,7 +766,7 @@ object PptxWriter {
      * (class, id, subtype), how it starts and its own delay; the build list names the text shapes and
      * graphic frames that take part. cTn ids are unique within the block.
      */
-    private fun timingXml(specs: List<AnimSpec>): String = buildString {
+    private fun timingXml(specs: List<AnimSpec>, videoStarts: Map<Int, Int>): String = buildString {
         var idSeq = 3
         val nextId = { idSeq++ }
         // The units a show plays (an effect built by paragraph is one per paragraph), in click groups of chains.
@@ -762,43 +778,49 @@ object PptxWriter {
         val grpOf = java.util.IdentityHashMap<com.therealityteam.aeropages.model.ElementAnim, Int>()
         val builds = ArrayList<Triple<AnimSpec, Int, Boolean>>()
         append("""<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>""")
-        append("""<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>""")
-        for (group in groups) {
-            val first = group.first().second.first()
-            // A group whose first effect is not On Click starts by itself: with the slide, or after the group before it.
-            val trigger = if (first.start == com.therealityteam.aeropages.model.AnimStart.ON_CLICK) """<p:cond delay="indefinite"/>"""
-                else """<p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>"""
-            append("""<p:par><p:cTn id="${nextId()}" fill="hold"><p:stCondLst>$trigger</p:stCondLst><p:childTnLst>""")
-            for ((start, effects) in group) {
-                append("""<p:par><p:cTn id="${nextId()}" fill="hold"><p:stCondLst><p:cond delay="$start"/></p:stCondLst><p:childTnLst>""")
-                for (unit in effects) {
-                    val spec = specOf.getValue(unit.anim)
-                    val a = spec.anim
-                    val grpId = grpOf.getOrPut(a) {
-                        grpIds.getOrDefault(spec.spid, 0).also { grpIds[spec.spid] = it + 1; builds.add(Triple(spec, it, unit.paragraph >= 0)) }
+        if (groups.isNotEmpty()) {
+            append("""<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>""")
+            for (group in groups) {
+                val first = group.first().second.first()
+                // A group whose first effect is not On Click starts by itself: with the slide, or after the group before it.
+                val trigger = if (first.start == com.therealityteam.aeropages.model.AnimStart.ON_CLICK) """<p:cond delay="indefinite"/>"""
+                    else """<p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>"""
+                append("""<p:par><p:cTn id="${nextId()}" fill="hold"><p:stCondLst>$trigger</p:stCondLst><p:childTnLst>""")
+                for ((start, effects) in group) {
+                    append("""<p:par><p:cTn id="${nextId()}" fill="hold"><p:stCondLst><p:cond delay="$start"/></p:stCondLst><p:childTnLst>""")
+                    for (unit in effects) {
+                        val spec = specOf.getValue(unit.anim)
+                        val a = spec.anim
+                        val grpId = grpOf.getOrPut(a) {
+                            grpIds.getOrDefault(spec.spid, 0).also { grpIds[spec.spid] = it + 1; builds.add(Triple(spec, it, unit.paragraph >= 0)) }
+                        }
+                        val nodeType = when (unit.start) {
+                            com.therealityteam.aeropages.model.AnimStart.ON_CLICK -> "clickEffect"
+                            com.therealityteam.aeropages.model.AnimStart.WITH_PREVIOUS -> "withEffect"
+                            com.therealityteam.aeropages.model.AnimStart.AFTER_PREVIOUS -> "afterEffect"
+                        }
+                        val cls = when (a.effect.cls) {
+                            com.therealityteam.aeropages.model.AnimClass.ENTRANCE -> "entr"
+                            com.therealityteam.aeropages.model.AnimClass.EMPHASIS -> "emph"
+                            com.therealityteam.aeropages.model.AnimClass.EXIT -> "exit"
+                        }
+                        append("""<p:par><p:cTn id="${nextId()}" presetID="${a.effect.presetId}" presetClass="$cls" presetSubtype="${subtypeOf(a)}" fill="hold" grpId="$grpId" nodeType="$nodeType"><p:stCondLst><p:cond delay="${a.delayMs}"/></p:stCondLst><p:childTnLst>""")
+                        append(effectBehaviours(spec, unit.paragraph, nextId))
+                        append("""</p:childTnLst></p:cTn></p:par>""")
                     }
-                    val nodeType = when (unit.start) {
-                        com.therealityteam.aeropages.model.AnimStart.ON_CLICK -> "clickEffect"
-                        com.therealityteam.aeropages.model.AnimStart.WITH_PREVIOUS -> "withEffect"
-                        com.therealityteam.aeropages.model.AnimStart.AFTER_PREVIOUS -> "afterEffect"
-                    }
-                    val cls = when (a.effect.cls) {
-                        com.therealityteam.aeropages.model.AnimClass.ENTRANCE -> "entr"
-                        com.therealityteam.aeropages.model.AnimClass.EMPHASIS -> "emph"
-                        com.therealityteam.aeropages.model.AnimClass.EXIT -> "exit"
-                    }
-                    append("""<p:par><p:cTn id="${nextId()}" presetID="${a.effect.presetId}" presetClass="$cls" presetSubtype="${subtypeOf(a)}" fill="hold" grpId="$grpId" nodeType="$nodeType"><p:stCondLst><p:cond delay="${a.delayMs}"/></p:stCondLst><p:childTnLst>""")
-                    append(effectBehaviours(spec, unit.paragraph, nextId))
                     append("""</p:childTnLst></p:cTn></p:par>""")
                 }
                 append("""</p:childTnLst></p:cTn></p:par>""")
             }
-            append("""</p:childTnLst></p:cTn></p:par>""")
+            append("""</p:childTnLst></p:cTn>""")
+            append("""<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>""")
+            append("""<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>""")
+            append("</p:seq>")
         }
-        append("""</p:childTnLst></p:cTn>""")
-        append("""<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>""")
-        append("""<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>""")
-        append("""</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>""")
+        for ((shapeId, delay) in videoStarts) {
+            append("""<p:video><p:cMediaNode><p:cTn id="${nextId()}" fill="hold" display="0"><p:stCondLst><p:cond delay="$delay"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="$shapeId"/></p:tgtEl></p:cMediaNode></p:video>""")
+        }
+        append("</p:childTnLst></p:cTn></p:par></p:tnLst>")
         val listed = builds.filter { it.first.kind != BuildKind.PICTURE }
         if (listed.isNotEmpty()) {
             append("""<p:bldLst>""")
@@ -845,14 +867,37 @@ object PptxWriter {
     internal fun effectXml(sh: com.therealityteam.aeropages.model.SlideShape): String = effectXml(sh.shadow)
 
     /** A shadow as DrawingML's `a:effectLst`; "" for none. */
-    internal fun effectXml(shadow: com.therealityteam.aeropages.model.ShapeShadow?): String {
-        val s = shadow ?: return ""
+    internal fun effectXml(shadow: com.therealityteam.aeropages.model.ShapeShadow?): String =
+        shadow?.let { "<a:effectLst>${shadowXml(it)}</a:effectLst>" } ?: ""
+
+    private fun shadowXml(s: com.therealityteam.aeropages.model.ShapeShadow): String {
         val dist = kotlin.math.hypot(s.dxPt, s.dyPt)
         var dir = Math.toDegrees(kotlin.math.atan2(s.dyPt.toDouble(), s.dxPt.toDouble()))
         if (dir < 0) dir += 360.0
         val alpha = Math.round(((s.color ushr 24) and 0xFF) / 255f * 100000)
-        return """<a:effectLst><a:outerShdw blurRad="${Math.round(s.blurPt * 12700)}" dist="${Math.round(dist * 12700)}" dir="${Math.round(dir * 60000)}" algn="ctr" rotWithShape="0">""" +
-            """<a:srgbClr val="${hex(s.color)}"><a:alpha val="$alpha"/></a:srgbClr></a:outerShdw></a:effectLst>"""
+        return """<a:outerShdw blurRad="${Math.round(s.blurPt * 12700)}" dist="${Math.round(dist * 12700)}" dir="${Math.round(dir * 60000)}" algn="ctr" rotWithShape="0">""" +
+            """<a:srgbClr val="${hex(s.color)}"><a:alpha val="$alpha"/></a:srgbClr></a:outerShdw>"""
+    }
+
+    private fun pictureStyleXml(img: SlideImage): String = buildString {
+        val style = img.pictureStyle
+        fun percent(value: Float) = Math.round(value * 100000)
+        fun emu(points: Float) = Math.round(points * 12700)
+        if (style.cornerFraction > 0f) {
+            append("""<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${percent(style.cornerFraction)}"/></a:avLst></a:prstGeom>""")
+        } else append("""<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>""")
+        style.outline?.let {
+            append("""<a:ln w="${emu(it.widthPt)}"><a:solidFill>${clrXml(it.color)}</a:solidFill></a:ln>""")
+        }
+        val reflection = style.reflection
+        if (img.shadow != null || reflection != null) {
+            append("<a:effectLst>")
+            img.shadow?.let { append(shadowXml(it)) }
+            reflection?.let {
+                append("""<a:reflection blurRad="${emu(it.blurPt)}" stA="${percent(it.startAlpha)}" stPos="${percent(it.startPosition)}" endA="${percent(it.endAlpha)}" endPos="${percent(it.endPosition)}" dist="${emu(it.distancePt)}" dir="5400000" fadeDir="5400000" sx="100000" sy="${-percent(it.scale)}" algn="bl" rotWithShape="0"/>""")
+            }
+            append("</a:effectLst>")
+        }
     }
 
     /** A shape's colour as DrawingML writes it: its RGB, and its `a:alpha` when it is see-through. */
@@ -1370,7 +1415,7 @@ object PptxWriter {
                     val cx = (img.wPct * d.cx).toInt().coerceAtLeast(1); val cy = (img.hPct * d.cy).toInt().coerceAtLeast(1)
                     append("""<p:pic><p:nvPicPr><p:cNvPr id="$id" name="Picture $id"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr userDrawn="1"/></p:nvPicPr>""")
                     append("""<p:blipFill>${blips[blip++]}${com.therealityteam.aeropages.format.PictureCrop.srcRect(img)}<a:stretch><a:fillRect/></a:stretch></p:blipFill>""")
-                    append("""<p:spPr><a:xfrm${turnAttrs(img)}><a:off x="$x" y="$y"/><a:ext cx="$cx" cy="$cy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${effectXml(img.shadow)}</p:spPr></p:pic>""")
+                    append("""<p:spPr><a:xfrm${turnAttrs(img)}><a:off x="$x" y="$y"/><a:ext cx="$cx" cy="$cy"/></a:xfrm>${pictureStyleXml(img)}</p:spPr></p:pic>""")
                 }
             }
         }

@@ -55,6 +55,23 @@ class TransitionOptionsTest {
     }
 
     @Test
+    fun morphSavesAsAnObjectsTransitionWithAFadeFallback() {
+        val slide = Slide(transition = SlideTransition.MORPH, transitionSpeed = TransitionSpeed.SLOW, advanceMs = 5000)
+        val presentation = Presentation(mutableListOf(slide))
+        val pptx = ByteArrayOutputStream().also { PptxWriter.write(presentation, it) }.toByteArray()
+        val xml = String(OfficeXml.unzip(pptx).getValue("ppt/slides/slide1.xml"))
+        assertTrue(xml, xml.contains("""<p159:morph option="byObject"/>"""))
+        assertTrue(xml, xml.contains("""<mc:Fallback><p:transition spd="slow" advTm="5000"><p:fade/>"""))
+        val loaded = PptxReader.read(pptx).slides.single()
+        assertEquals(SlideTransition.MORPH, loaded.transition)
+        assertEquals(TransitionSpeed.SLOW, loaded.transitionSpeed)
+        assertEquals(5000, loaded.advanceMs)
+
+        val odp = ByteArrayOutputStream().also { OdpWriter.write(presentation, it) }.toByteArray()
+        assertEquals(SlideTransition.FADE, OdpReader.read(odp).slides.single().transition)
+    }
+
+    @Test
     fun optionsBelongToTheirTransition() {
         assertEquals(TransitionDir.FROM_RIGHT, TransitionDir.of(SlideTransition.PUSH, TransitionDir.DEFAULT))
         assertEquals(TransitionDir.FROM_LEFT, TransitionDir.of(SlideTransition.WIPE, TransitionDir.IN))

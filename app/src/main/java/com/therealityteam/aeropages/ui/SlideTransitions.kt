@@ -64,6 +64,7 @@ internal object SlideTransitions {
         }
         return when (t) {
             SlideTransition.FADE -> fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
+            SlideTransition.MORPH -> fadeIn(tween(ms)) togetherWith keep
             SlideTransition.PUSH -> slideIn() togetherWith slideOut()
             // Cover: the new slide slides over the old, which stays put; uncover: the old slides away off the new.
             SlideTransition.COVER -> slideIn() togetherWith keep

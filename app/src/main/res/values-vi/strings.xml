@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">Mở ra</string>
     <string name="transition_random_bars">Thanh ngẫu nhiên</string>
     <string name="transition_shape">Hình dạng</string>
+    <string name="transition_morph">Biến đổi</string>
     <string name="dir_horizontal_out">Ngang ra ngoài</string>
     <string name="dir_horizontal_in">Ngang vào trong</string>
     <string name="dir_vertical_out">Dọc ra ngoài</string>

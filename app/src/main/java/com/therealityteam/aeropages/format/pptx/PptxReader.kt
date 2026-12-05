@@ -18,6 +18,8 @@ import com.therealityteam.aeropages.model.Paragraph
 import com.therealityteam.aeropages.model.SlideMaster
 import com.therealityteam.aeropages.model.ParagraphFormat
 import com.therealityteam.aeropages.model.Presentation
+import com.therealityteam.aeropages.model.PictureOutline
+import com.therealityteam.aeropages.model.PictureReflection
 import com.therealityteam.aeropages.model.ShapeAnchor
 import com.therealityteam.aeropages.model.ShapeType
 import com.therealityteam.aeropages.model.Slide
@@ -25,11 +27,14 @@ import com.therealityteam.aeropages.model.SlideBox
 import com.therealityteam.aeropages.model.SlideChart
 import com.therealityteam.aeropages.model.SlideImage
 import com.therealityteam.aeropages.model.SlideListStyle
+import com.therealityteam.aeropages.model.SlideMedia
+import com.therealityteam.aeropages.model.SlidePictureStyle
 import com.therealityteam.aeropages.model.SlideShape
 import com.therealityteam.aeropages.model.SlideTable
 import com.therealityteam.aeropages.model.SlideTransition
 import com.therealityteam.aeropages.model.TextAlign
 import com.therealityteam.aeropages.model.TextRun
+import kotlin.math.roundToInt
 
 /**
  * PPTX reader built on the XmlPull parser: unzips the package, walks the slides in
@@ -223,6 +228,7 @@ object PptxReader {
                     val img = imageOf(blip, relById, part, files) ?: continue
                     el.child("blipFill")?.child("srcRect")?.let { r -> com.therealityteam.aeropages.format.PictureCrop.readSrcRect(r::attr, img) }
                     el.child("spPr")?.child("effectLst")?.child("outerShdw")?.let { img.shadow = DrawingShape.shadowOf(it, palette) }
+                    img.pictureStyle = pictureStyle(el.child("spPr"), palette)
                     turn(el, img)
                     val f = frameOf(el, dims)
                     if (f.x != null && f.y != null) { img.xPct = f.x; img.yPct = f.y }
@@ -404,12 +410,17 @@ object PptxReader {
         pres.hideFooterOnTitle = titleHides && !titleShows && othersShow
     }
 
+    private fun transitionNode(root: XmlNode): XmlNode? {
+        val transitions = root.descendants("transition")
+        return transitions.firstOrNull { it.child("morph") != null } ?: transitions.firstOrNull()
+    }
+
     /**
-     * The first `p:transition`'s effect and its options — the side a push, cover, pull or wipe moves to (`dir`: l, r, u, d),
+     * The `p:transition`'s effect and its options — the side a push, cover, pull or wipe moves to (`dir`: l, r, u, d),
      * a split's `orient` and `dir`, random bars' `dir`, a zoom in or out — as the nearest SlideTransition and its direction.
      */
     internal fun transitionOf(root: XmlNode): Pair<SlideTransition, com.therealityteam.aeropages.model.TransitionDir> {
-        val t = root.descendants("transition").firstOrNull() ?: return SlideTransition.NONE to com.therealityteam.aeropages.model.TransitionDir.DEFAULT
+        val t = transitionNode(root) ?: return SlideTransition.NONE to com.therealityteam.aeropages.model.TransitionDir.DEFAULT
         fun side(c: XmlNode) = when (c.attr("dir")) {
             "r" -> com.therealityteam.aeropages.model.TransitionDir.FROM_LEFT
             "u" -> com.therealityteam.aeropages.model.TransitionDir.FROM_BOTTOM
@@ -419,6 +430,7 @@ object PptxReader {
         val none = com.therealityteam.aeropages.model.TransitionDir.DEFAULT
         var nearest = SlideTransition.NONE
         for (c in t.children) when (c.name) {
+            "morph" -> return SlideTransition.MORPH to none
             "fade" -> return SlideTransition.FADE to none
             "push" -> return SlideTransition.PUSH to side(c)
             "pull" -> return SlideTransition.UNCOVER to side(c)
@@ -451,7 +463,7 @@ object PptxReader {
      * `spd` — slow / med / fast, and fast when it names none, as the schema has it.
      */
     private fun parseTransitionSpeed(root: XmlNode): com.therealityteam.aeropages.model.TransitionSpeed {
-        val t = root.descendants("transition").firstOrNull()
+        val t = transitionNode(root)
         t?.attr("dur")?.toIntOrNull()?.let { ms -> return speedOf(ms) }
         return when (t?.attr("spd")) {
             "slow" -> com.therealityteam.aeropages.model.TransitionSpeed.SLOW
@@ -602,13 +614,15 @@ object PptxReader {
         val relById = rels.associateBy { it.id }
         val images = ArrayList<SlideImage>()
         val picBlips = HashSet<XmlNode>()
+        val autoPlay = videoStarts(root.child("timing"))
         for (pic in root.descendants("pic")) {
             val blip = pic.descendants("blip").firstOrNull() ?: continue
             picBlips.add(blip)
             val img = imageOf(blip, relById, name, files) ?: continue
             pic.child("blipFill")?.child("srcRect")?.let { r -> com.therealityteam.aeropages.format.PictureCrop.readSrcRect(r::attr, img) }
             pic.child("spPr")?.child("effectLst")?.child("outerShdw")?.let { img.shadow = DrawingShape.shadowOf(it, ctx.palette) }
-            img.media = mediaOf(pic, relById, name, files)
+            img.pictureStyle = pictureStyle(pic.child("spPr"), ctx.palette)
+            img.media = mediaOf(pic, relById, name, files, shapeId(pic)?.let(autoPlay::get))
             img.action = clickOf(pic, ctx)
             img.hoverAction = clickOf(pic, ctx, "hlinkHover")
             OoxmlAltText.read(pic.child("nvPicPr")?.child("cNvPr")).let { (alt, decorative) -> img.altText = alt; img.decorative = decorative }
@@ -737,6 +751,71 @@ object PptxReader {
             if (lines.any { it.isNotBlank() }) slide.notes = lines.joinToString("\n").trim('\n')
         }
         return slide
+    }
+
+    private fun pictureStyle(properties: XmlNode?, palette: Palette): SlidePictureStyle {
+        val geometry = properties?.child("prstGeom")
+        val radius = if (geometry?.attr("prst") == "roundRect") {
+            val adjustment = geometry.child("avLst")?.children("gd")?.firstOrNull { it.attr("name") == "adj" }
+                ?.attr("fmla")?.removePrefix("val ")?.toIntOrNull() ?: 16667
+            adjustment.coerceIn(0, 50000) / 100000f
+        } else 0f
+        val line = properties?.child("ln")
+        val outline = palette.fillColorOf(line?.child("solidFill"))?.let { color ->
+            val width = line?.attr("w")?.toIntOrNull()?.div(12700f) ?: 1f
+            PictureOutline(width, color).takeIf { width > 0f }
+        }
+        val reflection = properties?.child("effectLst")?.child("reflection")?.let(::pictureReflection)
+        return SlidePictureStyle(radius, outline, reflection)
+    }
+
+    private fun pictureReflection(node: XmlNode): PictureReflection? {
+        val distance = (node.attr("dist")?.toIntOrNull() ?: 0).coerceAtLeast(0)
+        val scale = node.attr("sy")?.toIntOrNull() ?: 100000
+        val direction = node.attr("dir")?.toIntOrNull() ?: 0
+        if (scale >= 0 || distance > 0 && direction != 5400000) return null
+        fun fraction(name: String, default: Int) = (node.attr(name)?.toIntOrNull() ?: default).coerceIn(0, 100000) / 100000f
+        val start = fraction("stPos", 0)
+        val end = fraction("endPos", 100000)
+        return PictureReflection(distance / 12700f, (-scale.toLong()).coerceAtMost(200000) / 100000f,
+            fraction("stA", 100000), fraction("endA", 0), start.coerceAtMost(end), end,
+            (node.attr("blurRad")?.toIntOrNull() ?: 0).coerceAtLeast(0) / 12700f)
+    }
+
+    /** Playback commands in slide-entry timing. A poster without a play cue waits for a tap. */
+    private fun videoStarts(timing: XmlNode?): Map<Int, Int> = buildMap {
+        if (timing == null) return@buildMap
+        fun startConditions(node: XmlNode?) = node?.child("stCondLst")?.children("cond").orEmpty()
+        fun delay(node: XmlNode?) = startConditions(node).mapNotNull { cond ->
+            cond.attr("delay")?.toIntOrNull()?.takeIf { it >= 0 && cond.attr("evt") == null }
+        }.minOrNull()
+        for (video in timing.descendants("video")) {
+            val media = video.child("cMediaNode") ?: continue
+            val spid = media.child("tgtEl")?.child("spTgt")?.attr("spid")?.toIntOrNull() ?: continue
+            val start = delay(media.child("cTn")) ?: continue
+            put(spid, start)
+        }
+        val main = timing.descendants("cTn").firstOrNull { it.attr("nodeType") == "mainSeq" } ?: return@buildMap
+        val group = main.child("childTnLst")?.child("par")?.child("cTn") ?: return@buildMap
+        val entryDelay = startConditions(group).firstNotNullOfOrNull { cond ->
+            val event = cond.attr("evt")
+            val startsWithSlide = event == null || event == "onBegin" && cond.child("tn")?.attr("val") == main.attr("id")
+            cond.attr("delay")?.toIntOrNull()?.takeIf { startsWithSlide && it >= 0 }
+        } ?: return@buildMap
+        for (chain in group.child("childTnLst")?.children("par").orEmpty()) {
+            val sequence = chain.child("cTn") ?: continue
+            val chainDelay = delay(sequence) ?: 0
+            for (effect in sequence.child("childTnLst")?.children("par").orEmpty()) {
+                val node = effect.child("cTn") ?: continue
+                if (node.attr("presetClass") != "mediacall" || node.attr("nodeType") !in setOf("withEffect", "afterEffect")) continue
+                val cmd = node.child("childTnLst")?.child("cmd") ?: continue
+                val call = cmd.attr("cmd").orEmpty()
+                if (call != "play" && !call.startsWith("playFrom(")) continue
+                val spid = cmd.child("cBhvr")?.child("tgtEl")?.child("spTgt")?.attr("spid")?.toIntOrNull() ?: continue
+                val start = (entryDelay.toLong() + chainDelay + (delay(node) ?: 0)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                put(spid, minOf(get(spid) ?: start, start))
+            }
+        }
     }
 
     /**
@@ -1358,21 +1437,25 @@ object PptxReader {
      * file's own copy or somewhere else) and the copy PowerPoint 2010+ embeds (`p14:media`) — or null
      * for a plain picture.
      */
-    private fun mediaOf(pic: XmlNode, relById: Map<String, XmlPull.Rel>, name: String, files: Map<String, ByteArray>): com.therealityteam.aeropages.model.SlideMedia? {
+    private fun mediaOf(pic: XmlNode, relById: Map<String, XmlPull.Rel>, name: String, files: Map<String, ByteArray>, autoPlayDelayMs: Int?): SlideMedia? {
         val nvPr = pic.child("nvPicPr")?.child("nvPr") ?: return null
         val file = nvPr.child("videoFile") ?: nvPr.child("audioFile") ?: nvPr.child("quickTimeFile") ?: return null
-        val kind = if (file.name == "audioFile") com.therealityteam.aeropages.model.SlideMedia.Kind.AUDIO else com.therealityteam.aeropages.model.SlideMedia.Kind.VIDEO
+        val kind = if (file.name == "audioFile") SlideMedia.Kind.AUDIO else SlideMedia.Kind.VIDEO
         fun part(target: String?) = target?.let { XmlPull.partName(files, name, it) }?.takeIf { it in files }
-        val embedded = part(nvPr.descendants("media").firstOrNull()?.attr(XmlPull.R_NS, "embed")?.let { relById[it] }?.target)
+        val extension = nvPr.descendants("media").firstOrNull()
+        val embedded = part(extension?.attr(XmlPull.R_NS, "embed")?.let { relById[it] }?.target)
         val link = file.attr(XmlPull.R_NS, "link")?.let { relById[it] }?.target
         val inFile = embedded ?: part(link)
         // Its name as the slide shows it (PowerPoint keeps the file it was inserted from: "clip.mp4"), else its part's.
         val fileName = pic.child("nvPicPr")?.child("cNvPr")?.attr("name")?.takeIf { com.therealityteam.aeropages.format.MediaTypes.isMedia(it) }
             ?: (inFile ?: link ?: return null).substringAfterLast('/').substringAfterLast('\\')
         val mime = com.therealityteam.aeropages.format.MediaTypes.mimeOf(fileName)
-            ?: if (kind == com.therealityteam.aeropages.model.SlideMedia.Kind.AUDIO) "audio/mpeg" else "video/mp4"
-        return if (inFile != null) com.therealityteam.aeropages.model.SlideMedia(kind, mime, files[inFile], null, fileName)
-            else com.therealityteam.aeropages.model.SlideMedia(kind, mime, null, link, fileName)
+            ?: if (kind == SlideMedia.Kind.AUDIO) "audio/mpeg" else "video/mp4"
+        val trim = extension?.child("trim")
+        fun trimMs(attribute: String) = trim?.attr(attribute)?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() && it >= 0 }?.roundToInt() ?: 0
+        return SlideMedia(kind, mime, inFile?.let(files::get), link.takeIf { inFile == null }, fileName,
+            trimStartMs = trimMs("st"), trimTailMs = trimMs("end"), autoPlayDelayMs = autoPlayDelayMs)
     }
 
     /** A `p:grpSp`: its id for the shapes inside and the child→slide mapping of its transform. */

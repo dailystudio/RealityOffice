@@ -26,7 +26,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.util.zip.CRC32
 import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -63,6 +65,24 @@ class SvgPictureTest {
         assertEquals("image/gif", PictureType.mimeOf("GIF89a....".toByteArray(), null))
         assertFalse(SvgReader.isSvg(png))
         assertEquals("svg", PictureType.extOf("image/svg+xml")); assertEquals("jpeg", PictureType.extOf("image/jpeg"))
+    }
+
+    @Test
+    fun svgMarkupInPngMetadataDoesNotMakeItAVectorPicture() {
+        val type = "tEXt".encodeToByteArray()
+        val metadata = "Comment\u0000<svg xmlns=\"http://www.w3.org/2000/svg\"/>".encodeToByteArray()
+        val crc = CRC32().apply { update(type); update(metadata) }
+        val chunk = ByteArrayOutputStream().also { bytes ->
+            DataOutputStream(bytes).use { out ->
+                out.writeInt(metadata.size)
+                out.write(type)
+                out.write(metadata)
+                out.writeInt(crc.value.toInt())
+            }
+        }.toByteArray()
+        val picture = png.copyOfRange(0, 33) + chunk + png.copyOfRange(33, png.size)
+        assertEquals("image/png", PictureType.mimeOf(picture))
+        assertFalse(SvgReader.isSvg(picture))
     }
 
     @Test

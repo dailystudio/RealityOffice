@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">Onthullen</string>
     <string name="transition_random_bars">Willekeurige balken</string>
     <string name="transition_shape">Vorm</string>
+    <string name="transition_morph">Morphing</string>
     <string name="dir_horizontal_out">Horizontaal naar buiten</string>
     <string name="dir_horizontal_in">Horizontaal naar binnen</string>
     <string name="dir_vertical_out">Verticaal naar buiten</string>

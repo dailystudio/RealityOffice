@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">Buka</string>
     <string name="transition_random_bars">Bilah Acak</string>
     <string name="transition_shape">Bentuk</string>
+    <string name="transition_morph">Morf</string>
     <string name="dir_horizontal_out">Horizontal Keluar</string>
     <string name="dir_horizontal_in">Horizontal Masuk</string>
     <string name="dir_vertical_out">Vertikal Keluar</string>

@@ -1507,7 +1507,7 @@ private class ChartDraw(
 /** A slide picture: the part its crop leaves, stretched to the frame as PowerPoint does (`a:stretch`). */
 @androidx.compose.runtime.NonSkippableComposable
 @Composable
-internal fun SlideImageView(img: SlideImage, modifier: Modifier, badge: Boolean = true) {
+internal fun SlideImageView(img: SlideImage, modifier: Modifier, badge: Boolean = true, decorate: Boolean = true) {
     val bmp: ImageBitmap? = rememberDecodedImage(img.data)
     if (bmp != null) {
         // Decoding may downsample: the crop is a fraction of whatever size the bitmap came out.
@@ -1526,7 +1526,9 @@ internal fun SlideImageView(img: SlideImage, modifier: Modifier, badge: Boolean 
             }
             // Mirrored as it is flipped (the caller turns it).
             Image(painter = painter, contentDescription = null, contentScale = ContentScale.FillBounds,
-                modifier = Modifier.matchParentSize().graphicsLayer(scaleX = if (img.flipH) -1f else 1f, scaleY = if (img.flipV) -1f else 1f))
+                modifier = Modifier.matchParentSize()
+                    .then(if (decorate) Modifier.slidePictureStyle(img.pictureStyle) else Modifier)
+                    .graphicsLayer(scaleX = if (img.flipH) -1f else 1f, scaleY = if (img.flipV) -1f else 1f))
             if (badge) img.media?.let { m ->
                 val audio = m.kind == com.therealityteam.aeropages.model.SlideMedia.Kind.AUDIO
                 MediaBadge(if (audio) MediaGlyph.SPEAKER else MediaGlyph.PLAY,

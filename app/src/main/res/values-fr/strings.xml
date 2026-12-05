@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">Découvrir</string>
     <string name="transition_random_bars">Barres aléatoires</string>
     <string name="transition_shape">Forme</string>
+    <string name="transition_morph">Morphose</string>
     <string name="dir_horizontal_out">Horizontal vers l\'extérieur</string>
     <string name="dir_horizontal_in">Horizontal vers l\'intérieur</string>
     <string name="dir_vertical_out">Vertical vers l\'extérieur</string>

@@ -1,8 +1,10 @@
 package com.therealityteam.aeropages.format.svg
 
 import com.therealityteam.aeropages.format.SvgPath
+import com.therealityteam.aeropages.format.XmlPull
 import com.therealityteam.aeropages.format.odf.OdfNode
 import com.therealityteam.aeropages.model.Freeform
+import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.util.zip.GZIPInputStream
 import kotlin.math.sqrt
@@ -22,7 +24,13 @@ internal object SvgReader {
     fun isSvg(data: ByteArray): Boolean {
         val bytes = unzipped(data, limit = 4096) ?: return false
         val head = String(bytes, 0, minOf(bytes.size, 4096), Charsets.ISO_8859_1)
-        return SVG_ROOT.containsMatchIn(head)
+        if (!SVG_ROOT.containsMatchIn(head)) return false
+        // Binary image metadata can contain SVG markup. Only the document element identifies an SVG.
+        val prefix = if (bytes.size > 4096) bytes.copyOf(4096) else bytes
+        return runCatching {
+            val parser = XmlPull.newParser(prefix)
+            parser.nextTag() == XmlPullParser.START_TAG && parser.name == "svg"
+        }.getOrDefault(false)
     }
 
     private val SVG_ROOT = Regex("""<(?:\w+:)?svg[\s>/]""")

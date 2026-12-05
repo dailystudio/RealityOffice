@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">अनकवर</string>
     <string name="transition_random_bars">यादृच्छिक बार</string>
     <string name="transition_shape">आकृति</string>
+    <string name="transition_morph">मॉर्फ</string>
     <string name="dir_horizontal_out">क्षैतिज बाहर</string>
     <string name="dir_horizontal_in">क्षैतिज अंदर</string>
     <string name="dir_vertical_out">लंबवत बाहर</string>

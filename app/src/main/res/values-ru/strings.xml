@@ -1905,6 +1905,7 @@
     <string name="transition_uncover">Открывание</string>
     <string name="transition_random_bars">Случайные полосы</string>
     <string name="transition_shape">Фигура</string>
+    <string name="transition_morph">Трансформация</string>
     <string name="dir_horizontal_out">Горизонтально наружу</string>
     <string name="dir_horizontal_in">Горизонтально внутрь</string>
     <string name="dir_vertical_out">Вертикально наружу</string>
