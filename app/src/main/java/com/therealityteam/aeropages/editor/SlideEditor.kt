@@ -18,6 +18,7 @@ import com.therealityteam.aeropages.model.SlideLinks
 import com.therealityteam.aeropages.model.Slide
 import com.therealityteam.aeropages.model.SlideBox
 import com.therealityteam.aeropages.model.SlideShape
+import com.therealityteam.aeropages.model.SlideObject
 import com.therealityteam.aeropages.model.TextAlign
 import com.therealityteam.aeropages.model.TextId
 import com.therealityteam.aeropages.model.Texts
@@ -330,9 +331,8 @@ class SlideEditor {
     fun clearSelection() { tableRange = null; selectedShape = null; extraShapes.clear(); selectedTable = null; selectedChart = null; selectedImage = null; focusedRef = null; clearGuides(); bump() }
 
     // --- the Selection Pane ----------------------------------------------------------
-    /** The current slide's objects as the Selection Pane lists them: the one drawn on top first (charts over tables over shapes over pictures). */
-    fun paneObjects(): List<com.therealityteam.aeropages.model.SlideObject> =
-        slide.charts.reversed() + slide.tables.reversed() + slide.shapes.reversed() + slide.images.reversed()
+    /** The current slide's objects in the Selection Pane, front to back. */
+    fun paneObjects(): List<SlideObject> = slide.drawingOrder().asReversed().filterIsInstance<SlideObject>()
 
     /** The object selected on the slide, if it is one the pane lists. */
     val selectedObject: com.therealityteam.aeropages.model.SlideObject?
@@ -373,8 +373,8 @@ class SlideEditor {
         pushUndo(); o.objectName = n; dirty = true; bump()
     }
 
-    /** The list [o] is drawn in, in drawing order. */
-    private fun layerOf(o: com.therealityteam.aeropages.model.SlideObject): MutableList<out com.therealityteam.aeropages.model.SlideObject>? = when (o) {
+    /** The typed collection that stores [o]. */
+    private fun layerOf(o: SlideObject): MutableList<out SlideObject>? = when (o) {
         is SlideShape -> slide.shapes
         is com.therealityteam.aeropages.model.SlideImage -> slide.images
         is com.therealityteam.aeropages.model.SlideTable -> slide.tables
@@ -382,22 +382,43 @@ class SlideEditor {
         else -> null
     }
 
-    /** Whether the pane can move [o] up (Bring Forward: drawn later) or down (Send Backward) among objects of its kind. */
-    fun canMoveInPane(o: com.therealityteam.aeropages.model.SlideObject, up: Boolean): Boolean {
-        val list = layerOf(o) ?: return false
-        val i = list.indexOfFirst { it === o }
-        return i >= 0 && if (up) i < list.lastIndex else i > 0
+    private fun orderedLayer(o: SlideObject) = slide.drawingOrder().filter { it in layerOf(o).orEmpty() }
+
+    /** Whether the pane can move [o] up or down among objects of its kind. */
+    fun canMoveInPane(o: SlideObject, up: Boolean): Boolean {
+        val layer = orderedLayer(o)
+        val i = layer.indexOf(o)
+        return i >= 0 && if (up) i < layer.lastIndex else i > 0
     }
 
-    /** The pane's up / down arrows: [o] one step forward or backward among objects of its kind, one undo step. */
-    fun moveInPane(o: com.therealityteam.aeropages.model.SlideObject, up: Boolean) {
-        if (!canMoveInPane(o, up)) return
-        @Suppress("UNCHECKED_CAST") val list = layerOf(o) as MutableList<Any>
-        val i = list.indexOfFirst { it === o }
-        pushUndo()
-        java.util.Collections.swap(list, i, if (up) i + 1 else i - 1)
-        dirty = true; bump()
+    /** Move [o] through the slots occupied by objects of its kind, preserving other layers. */
+    fun moveInPane(o: SlideObject, up: Boolean) {
+        val layer = orderedLayer(o)
+        moveWithinLayer(o, layer.indexOf(o) + if (up) 1 else -1)
     }
+
+    private fun moveWithinLayer(o: SlideObject, destination: Int) {
+        val collection = layerOf(o) ?: return
+        val members = collection.toHashSet()
+        val stack = slide.drawingOrder()
+        val slots = stack.indices.filter { stack[it] in members }
+        val layer = slots.map { stack[it] as SlideObject }.toMutableList()
+        val current = layer.indexOf(o)
+        if (current < 0 || destination !in layer.indices || destination == current) return
+        pushUndo()
+        layer.add(destination, layer.removeAt(current))
+        if (stack.any { it.stackOrder != null }) {
+            stack.forEachIndexed { index, item -> item.stackOrder = index }
+            layer.forEachIndexed { index, item -> item.stackOrder = slots[index] }
+        }
+        @Suppress("UNCHECKED_CAST")
+        val list = collection as MutableList<SlideObject>
+        list.clear()
+        list.addAll(layer)
+        dirty = true
+        bump()
+    }
+
     fun deleteSelectedShape() {
         val all = selectedShapes
         if (all.isEmpty()) return
@@ -1187,20 +1208,11 @@ class SlideEditor {
         setShapeAnchor(values[(cur.ordinal + 1) % values.size])
     }
     fun setShapeBorder(color: Long?) { val all = selectedShapes; if (all.isNotEmpty()) { pushUndo(); all.forEach { it.border = color }; dirty = true; bump() } }
-    /** PowerPoint's Bring Forward / Send Backward: the selected shape one place up ([up]) or down the slide's stack. */
-    fun stepShapeLayer(up: Boolean) { selectedShape?.let { if (stepIn(slide.shapes, it, up)) { dirty = true; bump() } } }
-    /** Bring Forward / Send Backward for the selected picture, among the slide's pictures. */
-    fun stepImageLayer(up: Boolean) { selectedImage?.let { if (stepIn(slide.images, it, up)) { dirty = true; bump() } } }
-    private fun <T> stepIn(list: MutableList<T>, item: T, up: Boolean): Boolean {
-        val i = list.indexOf(item)
-        val j = if (up) i + 1 else i - 1
-        if (i < 0 || j !in list.indices) return false
-        pushUndo()
-        list.removeAt(i); list.add(j, item)
-        return true
-    }
-    fun bringShapeToFront() { selectedShape?.let { pushUndo(); slide.shapes.remove(it); slide.shapes.add(it); dirty = true; bump() } }
-    fun sendShapeToBack() { selectedShape?.let { pushUndo(); slide.shapes.remove(it); slide.shapes.add(0, it); dirty = true; bump() } }
+    /** PowerPoint's Bring Forward / Send Backward within the selected object's kind. */
+    fun stepShapeLayer(up: Boolean) { selectedShape?.let { moveInPane(it, up) } }
+    fun stepImageLayer(up: Boolean) { selectedImage?.let { moveInPane(it, up) } }
+    fun bringShapeToFront() { selectedShape?.let { moveWithinLayer(it, slide.shapes.lastIndex) } }
+    fun sendShapeToBack() { selectedShape?.let { moveWithinLayer(it, 0) } }
 
     // --- pictures (图片) ----------------------------------------------------------
     /** Slide aspect (width / height): fractions are relative to different edges, so a picture's aspect has to be corrected by it. */
@@ -1340,8 +1352,8 @@ class SlideEditor {
         selectedImage?.let { pushUndo(); it.shadow = shadow; dirty = true; bump() }
     }
 
-    fun bringImageToFront() { selectedImage?.let { pushUndo(); slide.images.remove(it); slide.images.add(it); dirty = true; bump() } }
-    fun sendImageToBack() { selectedImage?.let { pushUndo(); slide.images.remove(it); slide.images.add(0, it); dirty = true; bump() } }
+    fun bringImageToFront() { selectedImage?.let { moveWithinLayer(it, slide.images.lastIndex) } }
+    fun sendImageToBack() { selectedImage?.let { moveWithinLayer(it, 0) } }
 
     fun setTransition(t: com.therealityteam.aeropages.model.SlideTransition) { pushUndo(); slide.transition = t; dirty = true; bump() }
     fun setTransitionAll(t: com.therealityteam.aeropages.model.SlideTransition) {
@@ -2290,9 +2302,9 @@ class SlideEditor {
         val (x, y) = item.slidePlace?.let { offsetEl(it.first, it.second) } ?: (((1f - wPct) / 2f) to ((1f - hPct) / 2f))
         pushUndo()
         when (item) {
-            is ObjectClipboard.Shape -> { val c = item.shape.copyOf(); c.xPct = x; c.yPct = y; c.wPct = wPct; c.hPct = hPct; animsToEnd(c.box); slide.shapes.add(c); selectShape(c) }
-            is ObjectClipboard.Table -> { val c = item.table.copyOf(); c.xPct = x; c.yPct = y; c.wPct = wPct; c.hPct = hPct; animsToEnd(c); slide.tables.add(c); selectTable(c) }
-            is ObjectClipboard.Chart -> { val c = item.chart.copyOf(); c.sourceRef = null; c.xPct = x; c.yPct = y; c.wPct = wPct; c.hPct = hPct; animsToEnd(c); slide.charts.add(c); selectChart(c) }
+            is ObjectClipboard.Shape -> { val c = item.shape.copyOf(); c.stackOrder = null; c.xPct = x; c.yPct = y; c.wPct = wPct; c.hPct = hPct; animsToEnd(c.box); slide.shapes.add(c); selectShape(c) }
+            is ObjectClipboard.Table -> { val c = item.table.copyOf(); c.stackOrder = null; c.xPct = x; c.yPct = y; c.wPct = wPct; c.hPct = hPct; animsToEnd(c); slide.tables.add(c); selectTable(c) }
+            is ObjectClipboard.Chart -> { val c = item.chart.copyOf(); c.stackOrder = null; c.sourceRef = null; c.xPct = x; c.yPct = y; c.wPct = wPct; c.hPct = hPct; animsToEnd(c); slide.charts.add(c); selectChart(c) }
             is ObjectClipboard.Picture -> {
                 // The picture's own size (its aspect) from its pixels, else from how it was shown and cropped.
                 val natural = com.therealityteam.aeropages.format.ImageSize.naturalPt(item.data)

@@ -6,6 +6,7 @@ import com.therealityteam.aeropages.model.Presentation
 import com.therealityteam.aeropages.model.under
 import com.therealityteam.aeropages.model.Slide
 import com.therealityteam.aeropages.model.SlideImage
+import com.therealityteam.aeropages.model.SlideLayer
 import com.therealityteam.aeropages.model.SlideMedia
 import java.io.OutputStream
 import java.util.Locale
@@ -474,6 +475,7 @@ object PptxWriter {
         // Every element's effects with the id it is written under; the timing orders them.
         val anims = ArrayList<AnimSpec>()
         val videoStarts = linkedMapOf<Int, Int>()
+        val objectXml = mutableMapOf<SlideLayer, String>()
         fun animated(id: Int, target: com.therealityteam.aeropages.model.AnimTarget, kind: BuildKind) =
             target.anims.forEach { anims.add(AnimSpec(id, target, it, kind)) }
         // Placeholder geometry: the box's own frame, else where the flow layout shows it. A blank
@@ -485,16 +487,16 @@ object PptxWriter {
         val tf = slide.title.frame ?: com.therealityteam.aeropages.model.BoxFrame.defaultFor(slide.layout, true)
         val bf = slide.body.frame ?: com.therealityteam.aeropages.model.BoxFrame.defaultFor(slide.layout, false)
         if (!blank || slide.title.text.isNotBlank()) {
-            append(withMath(slide.title) { m -> shape(2, "Title", layout.titlePh ?: """type="title"""", "ctr", (tf.xPct * d.cx).toInt(), (tf.yPct * d.cy).toInt(), (tf.wPct * d.cx).toInt(), (tf.hPct * d.cy).toInt(), slide.title, linkRels, m,
-                flipped(p.master.titleText().under(p.designOf(slide)?.titleText).color, p.titleTextOn(slide).color)) })
+            objectXml[slide.title] = withMath(slide.title) { m -> shape(2, "Title", layout.titlePh ?: """type="title"""", "ctr", (tf.xPct * d.cx).toInt(), (tf.yPct * d.cy).toInt(), (tf.wPct * d.cx).toInt(), (tf.hPct * d.cy).toInt(), slide.title, linkRels, m,
+                flipped(p.master.titleText().under(p.designOf(slide)?.titleText).color, p.titleTextOn(slide).color)) }
             animated(2, slide.title, BuildKind.TEXT)
         }
         // A content placeholder a table, chart or picture has taken is left out too: that object is written as the
         // placeholder (PowerPoint's p:ph idx="1" on it), so nothing asks for text over it.
         val taker = slide.contentTaker
         if ((!blank || slide.body.text.isNotBlank()) && taker == null) {
-            append(withMath(slide.body) { m -> shape(3, "Content", layout.bodyPh ?: """type="body" idx="1"""", "t", (bf.xPct * d.cx).toInt(), (bf.yPct * d.cy).toInt(), (bf.wPct * d.cx).toInt(), (bf.hPct * d.cy).toInt(), slide.body, linkRels, m,
-                flipped(p.master.bodyText().under(p.designOf(slide)?.bodyText).color, p.bodyTextOn(slide).color)) })
+            objectXml[slide.body] = withMath(slide.body) { m -> shape(3, "Content", layout.bodyPh ?: """type="body" idx="1"""", "t", (bf.xPct * d.cx).toInt(), (bf.yPct * d.cy).toInt(), (bf.wPct * d.cx).toInt(), (bf.hPct * d.cy).toInt(), slide.body, linkRels, m,
+                flipped(p.master.bodyText().under(p.designOf(slide)?.bodyText).color, p.bodyTextOn(slide).color)) }
             animated(3, slide.body, BuildKind.TEXT)
         }
         // One id counter for every element on the slide (2/3 are the title/body placeholders);
@@ -506,21 +508,23 @@ object PptxWriter {
             val x = (img.xPct * d.cx).toInt(); val y = (img.yPct * d.cy).toInt()
             val cx = (img.wPct * d.cx).toInt().coerceAtLeast(1); val cy = (img.hPct * d.cy).toInt().coerceAtLeast(1)
             val m = mediaRels.getOrNull(k)
-            if (m == null) append("""<p:pic><p:nvPicPr>${cNvPr(id, "Picture ${k + 1}", img.action, linkRels, img.altText, img.decorative, obj = img, hover = img.hoverAction)}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>${nvPr(img === taker)}</p:nvPicPr>""")
-            else {
-                // A video or sound: a click plays it (ppaction://media); a:videoFile / a:audioFile links it, p14:media holds the file's copy.
-                val tag = if (m.media.kind == com.therealityteam.aeropages.model.SlideMedia.Kind.AUDIO) "audioFile" else "videoFile"
-                val embed = m.embedRid?.let { rid ->
-                    val trim = m.media
-                    val content = if (trim.trimStartMs == 0 && trim.trimTailMs == 0) "/>"
-                        else """><p14:trim st="${trim.trimStartMs}" end="${trim.trimTailMs}"/></p14:media>"""
-                    """<p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DA1D04AE1C2}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="$rid"$content</p:ext></p:extLst>"""
-                } ?: ""
-                append("""<p:pic><p:nvPicPr><p:cNvPr id="$id" name="${esc(m.media.name)}"${if (img.hidden) """ hidden="1"""" else ""}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>""")
-                append("""<p:nvPr>${if (img === taker) CONTENT_PH else ""}<a:$tag r:link="${m.linkRid}"/>$embed</p:nvPr></p:nvPicPr>""")
+            objectXml[img] = buildString {
+                if (m == null) append("""<p:pic><p:nvPicPr>${cNvPr(id, "Picture ${k + 1}", img.action, linkRels, img.altText, img.decorative, obj = img, hover = img.hoverAction)}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>${nvPr(img === taker)}</p:nvPicPr>""")
+                else {
+                    // A video or sound: a click plays it (ppaction://media); a:videoFile / a:audioFile links it, p14:media holds the file's copy.
+                    val tag = if (m.media.kind == com.therealityteam.aeropages.model.SlideMedia.Kind.AUDIO) "audioFile" else "videoFile"
+                    val embed = m.embedRid?.let { rid ->
+                        val trim = m.media
+                        val content = if (trim.trimStartMs == 0 && trim.trimTailMs == 0) "/>"
+                            else """><p14:trim st="${trim.trimStartMs}" end="${trim.trimTailMs}"/></p14:media>"""
+                        """<p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DA1D04AE1C2}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="$rid"$content</p:ext></p:extLst>"""
+                    } ?: ""
+                    append("""<p:pic><p:nvPicPr><p:cNvPr id="$id" name="${esc(img.objectName ?: m.media.name)}"${if (img.hidden) """ hidden="1"""" else ""}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>""")
+                    append("""<p:nvPr>${if (img === taker) CONTENT_PH else ""}<a:$tag r:link="${m.linkRid}"/>$embed</p:nvPr></p:nvPicPr>""")
+                }
+                append("""<p:blipFill>$blip${com.therealityteam.aeropages.format.PictureCrop.srcRect(img)}<a:stretch><a:fillRect/></a:stretch></p:blipFill>""")
+                append("""<p:spPr><a:xfrm${turnAttrs(img)}><a:off x="$x" y="$y"/><a:ext cx="$cx" cy="$cy"/></a:xfrm>${pictureStyleXml(img)}</p:spPr></p:pic>""")
             }
-            append("""<p:blipFill>$blip${com.therealityteam.aeropages.format.PictureCrop.srcRect(img)}<a:stretch><a:fillRect/></a:stretch></p:blipFill>""")
-            append("""<p:spPr><a:xfrm${turnAttrs(img)}><a:off x="$x" y="$y"/><a:ext cx="$cx" cy="$cy"/></a:xfrm>${pictureStyleXml(img)}</p:spPr></p:pic>""")
             if (m?.media?.kind == SlideMedia.Kind.VIDEO) {
                 m.media.autoPlayDelayMs?.let { videoStarts[id] = it }
             }
@@ -529,26 +533,42 @@ object PptxWriter {
         // Grouped shapes go inside one <p:grpSp> whose child space equals the slide space (chOff/chExt = off/ext),
         // so the children keep their absolute frames and PowerPoint still treats them as a group.
         val written = HashSet<com.therealityteam.aeropages.model.SlideShape>()
-        fun emitShape(sh: com.therealityteam.aeropages.model.SlideShape) {
+        fun StringBuilder.emitShape(sh: com.therealityteam.aeropages.model.SlideShape) {
             val id = nextId++; append(withMath(sh.box) { m -> freeShapeXml(id, sh, linkRels, d, m, p.backdropOf(slide)) }); written.add(sh)
             animated(id, sh.box, BuildKind.TEXT)
         }
-        slide.shapes.forEach { sh ->
-            if (sh in written) return@forEach
+        val stack = slide.drawingOrder()
+        val grouped = stack.filterIsInstance<com.therealityteam.aeropages.model.SlideShape>().groupBy { it.groupId }
+        for (sh in stack.filterIsInstance<com.therealityteam.aeropages.model.SlideShape>()) {
+            if (sh in written) continue
             val gid = sh.groupId
-            val members = if (gid == null) emptyList() else slide.shapes.filter { it.groupId == gid }
-            if (members.size < 2) { emitShape(sh); return@forEach }
-            val x = members.minOf { it.xPct }; val y = members.minOf { it.yPct }
-            val r = members.maxOf { it.xPct + it.wPct }; val b = members.maxOf { it.yPct + it.hPct }
-            val gx = (x * d.cx).toInt(); val gy = (y * d.cy).toInt(); val gw = ((r - x) * d.cx).toInt().coerceAtLeast(1); val gh = ((b - y) * d.cy).toInt().coerceAtLeast(1)
-            val gidNode = nextId++
-            append("""<p:grpSp><p:nvGrpSpPr><p:cNvPr id="$gidNode" name="Group $gidNode"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>""")
-            append("""<p:grpSpPr><a:xfrm><a:off x="$gx" y="$gy"/><a:ext cx="$gw" cy="$gh"/><a:chOff x="$gx" y="$gy"/><a:chExt cx="$gw" cy="$gh"/></a:xfrm></p:grpSpPr>""")
-            members.forEach { emitShape(it) }
-            append("</p:grpSp>")
+            val members = if (gid == null) emptyList() else grouped[gid].orEmpty()
+            objectXml[sh] = buildString {
+                if (members.size < 2) {
+                    emitShape(sh)
+                    return@buildString
+                }
+                val x = members.minOf { it.xPct }; val y = members.minOf { it.yPct }
+                val r = members.maxOf { it.xPct + it.wPct }; val b = members.maxOf { it.yPct + it.hPct }
+                val gx = (x * d.cx).toInt(); val gy = (y * d.cy).toInt(); val gw = ((r - x) * d.cx).toInt().coerceAtLeast(1); val gh = ((b - y) * d.cy).toInt().coerceAtLeast(1)
+                val gidNode = nextId++
+                append("""<p:grpSp><p:nvGrpSpPr><p:cNvPr id="$gidNode" name="Group $gidNode"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>""")
+                append("""<p:grpSpPr><a:xfrm><a:off x="$gx" y="$gy"/><a:ext cx="$gw" cy="$gh"/><a:chOff x="$gx" y="$gy"/><a:chExt cx="$gw" cy="$gh"/></a:xfrm></p:grpSpPr>""")
+                members.forEach { emitShape(it) }
+                append("</p:grpSp>")
+            }
         }
-        slide.tables.forEach { val id = nextId++; append(tableXml(id, it, d, linkRels, it === taker)); animated(id, it, BuildKind.GRAPHIC) }
-        chartRels.forEach { (chart, rid) -> val id = nextId++; append(chartFrameXml(id, chart, rid, d, chart === taker)); animated(id, chart, BuildKind.GRAPHIC) }
+        slide.tables.forEach {
+            val id = nextId++
+            objectXml[it] = tableXml(id, it, d, linkRels, it === taker)
+            animated(id, it, BuildKind.GRAPHIC)
+        }
+        chartRels.forEach { (chart, rid) ->
+            val id = nextId++
+            objectXml[chart] = chartFrameXml(id, chart, rid, d, chart === taker)
+            animated(id, chart, BuildKind.GRAPHIC)
+        }
+        stack.forEach { layer -> objectXml[layer]?.let { append(it) } }
         // Header & footer: the date, footer and number placeholders, not on a title slide when the deck hides them there.
         // Each where its design (else the master) puts it, in its size and colour (else one reading over the slide).
         com.therealityteam.aeropages.model.SlideChrome.placed(p, slide, index + 1).forEach { c ->

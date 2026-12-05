@@ -171,17 +171,90 @@ class SlideMorphTest {
     }
 
     @Test
+    fun importedForegroundStaysAboveVideoDuringForwardAndReverseMorph() {
+        val media = SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", byteArrayOf(1), null, "background.mp4", autoPlayDelayMs = null)
+        val first = Slide(layout = SlideLayout.BLANK, background = 0xFFFFFFFF).apply {
+            images += SlideImage(solidImage(0xFFFF0000.toInt()), "image/png", 16f, 16f,
+                0.10f, 0.10f, 0.69f, 0.70f, media = media)
+            shapes += SlideShape(ShapeType.RECT, xPct = 0.38f, yPct = 0.37f, wPct = 0.19f, hPct = 0.22f,
+                fill = 0xFF0000FF, border = null).also { it.objectName = "Foreground" }
+        }
+        val second = first.copyOf(Slide.nextId()).apply {
+            transition = SlideTransition.MORPH
+            images.single().xPct = 0.19f
+            shapes.single().xPct = 0.44f
+        }
+        val pptx = ByteArrayOutputStream().also { PptxWriter.write(Presentation(mutableListOf(first, second)), it) }
+        show(PptxReader.read(pptx.toByteArray()))
+
+        fun assertForeground(stage: String) {
+            val pixels = frame()
+            // The foreground lies fully within the video on both slides, including at the midpoint.
+            val blue = pixels.bounds("$stage foreground") { it.red < 0.15f && it.green < 0.15f && it.blue > 0.85f }
+            assertTrue("$stage foreground has its full width", blue.width > pixels.width * 0.14f)
+        }
+        assertForeground("source")
+        rule.mainClock.autoAdvance = false
+        navigate(R.string.a11y_next_slide)
+        rule.mainClock.advanceTimeBy(360)
+        assertForeground("forward Morph")
+        rule.mainClock.advanceTimeBy(800)
+        assertForeground("destination")
+        navigate(R.string.a11y_previous_slide)
+        rule.mainClock.advanceTimeBy(360)
+        assertForeground("reverse Morph")
+        rule.mainClock.advanceTimeBy(800)
+        assertForeground("returned to source")
+    }
+
+    @Test
+    fun videosWithReversedStackOrderBlendThroughMorph() {
+        val first = Slide(layout = SlideLayout.BLANK, background = 0xFFFFFFFF).apply {
+            fun video(color: Int, source: Byte, x: Float) = SlideImage(solidImage(color), "image/png", 16f, 16f,
+                x, 0.25f, 0.50f, 0.50f, media = SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4",
+                    byteArrayOf(source), null, "$source.mp4", autoPlayDelayMs = null))
+            images += video(0xFFFF0000.toInt(), 1, 0.16f)
+            images += video(0xFF0000FF.toInt(), 2, 0.31f)
+        }
+        val second = first.copyOf(Slide.nextId()).apply {
+            transition = SlideTransition.MORPH
+            images[0].apply { xPct = 0.27f; stackOrder = 2 }
+            images[1].apply { xPct = 0.18f; stackOrder = 1 }
+        }
+        val pptx = ByteArrayOutputStream().also { PptxWriter.write(Presentation(mutableListOf(first, second)), it) }
+        val imported = PptxReader.read(pptx.toByteArray())
+        assertEquals(listOf("2.mp4", "1.mp4"), imported.slides.last().images.map { it.media?.name })
+        show(imported)
+        fun center(): Color = frame().let { it[it.width / 2, it.height / 2] }
+        assertEquals(Color.Blue, center())
+        rule.mainClock.autoAdvance = false
+        navigate(R.string.a11y_next_slide)
+        rule.mainClock.advanceTimeBy(350)
+        center().let { assertTrue("blend of front videos during forward Morph: $it", it.red in 0.1f..0.9f && it.blue in 0.1f..0.9f && it.green < 0.1f) }
+        rule.mainClock.advanceTimeBy(800)
+        assertEquals(Color.Red, center())
+        navigate(R.string.a11y_previous_slide)
+        rule.mainClock.advanceTimeBy(350)
+        center().let { assertTrue("blend of front videos during reverse Morph: $it", it.red in 0.1f..0.9f && it.blue in 0.1f..0.9f && it.green < 0.1f) }
+        rule.mainClock.advanceTimeBy(800)
+        assertEquals(Color.Blue, center())
+    }
+
+    @Test
     fun embeddedVideoMovesWithOtherObjectsAndPlaysAfterMorph() {
         val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("media/clip.mp4").use { it.readBytes() }
         val first = Slide(layout = SlideLayout.BLANK, background = 0xFFFFFFFF).apply {
             shapes += SlideShape(ShapeType.RECT, xPct = 0.07f, yPct = 0.51f, wPct = 0.22f, hPct = 0.26f, fill = 0xFF0060DD, border = null)
+            shapes += SlideShape(ShapeType.RECT, xPct = 0.14f, yPct = 0.52f, wPct = 0.12f, hPct = 0.11f, fill = 0xFF00DCFF, border = null)
+                .also { it.objectName = "Video overlay" }
             images += SlideImage(solidImage(0xFF00B520.toInt()), "image/png", 16f, 16f, 0.7f, 0.12f, 0.14f, 0.21f)
             images += SlideImage(solidImage(0xFFED00ED.toInt()), "image/png", 16f, 16f, 0.12f, 0.48f, 0.16f, 0.22f,
                 media = SlideMedia(SlideMedia.Kind.VIDEO, "video/mp4", clip, null, "clip.mp4"))
         }
         val second = first.copyOf(Slide.nextId()).apply {
             transition = SlideTransition.MORPH
-            shapes.single().apply { xPct = 0.60f; yPct = 0.56f; fill = 0xFFF79628 }
+            shapes.first().apply { xPct = 0.60f; yPct = 0.56f; fill = 0xFFF79628 }
+            shapes.last().apply { xPct = 0.67f; yPct = 0.55f }
             images.first().apply { xPct = 0.13f; wPct = 0.22f }
             images.last().apply { xPct = 0.60f; yPct = 0.45f; wPct = 0.27f; hPct = 0.33f }
         }
@@ -211,6 +284,9 @@ class SlideMorphTest {
             rule.onAllNodes(video and playing).fetchSemanticsNodes().isNotEmpty() &&
                 rule.onAllNodes(advancedClock).fetchSemanticsNodes().isNotEmpty()
         }
+        val live = frame()
+        val overlay = live[(after.left + after.width * 0.4f).toInt(), (after.top + after.height * 0.45f).toInt()]
+        assertTrue("foreground shape remains above live video: $overlay", overlay.red < 0.1f && overlay.green > 0.75f && overlay.blue > 0.9f)
         navigate(R.string.a11y_previous_slide)
         rule.mainClock.advanceTimeBy(800)
         rule.onNodeWithText("1 / 2").assertExists()

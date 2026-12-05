@@ -567,6 +567,9 @@ object PptxReader {
         val shapes = ArrayList<SlideShape>()
         // Shape id (cNvPr@id, what <p:spTgt> names) → the element its <p:timing> effects animate.
         val animTargets = HashMap<Int, AnimTarget>()
+        val stacking = root.child("cSld")?.child("spTree")
+            ?.descendants(setOf("sp", "cxnSp", "pic", "graphicFrame"))
+            .orEmpty().withIndex().associate { (index, node) -> node to index }
         // Shapes and lines (connectors), in the order they are drawn: the later on top.
         val sps = root.descendants(setOf("sp", "cxnSp"))
         // Groups (<p:grpSp>): children keep the group's id and are mapped through its transform
@@ -588,6 +591,7 @@ object PptxReader {
             parseShape(sp, ctx)?.let { s ->
                 groupOf[sp]?.let { g -> s.groupId = g.id; g.map(s.xPct, s.yPct, s.wPct, s.hPct)?.let { f -> s.xPct = f[0]; s.yPct = f[1]; s.wPct = f[2]; s.hPct = f[3] } }
                 named(sp, s)
+                s.stackOrder = stacking[sp]
                 shapes.add(s); excluded.add(sp)
                 shapeId(sp)?.let { id -> animTargets[id] = s.box }
             }
@@ -599,11 +603,13 @@ object PptxReader {
             when {
                 tbl != null -> parseTable(frame, tbl, ctx)?.let { t ->
                     named(frame, t)
+                    t.stackOrder = stacking[frame]
                     tables.add(t); excluded.add(frame)
                     shapeId(frame)?.let { id -> animTargets[id] = t }
                 }
                 frame.has("chart") -> parseChart(frame, name, files, rels, ctx.dims)?.let { c ->
                     named(frame, c)
+                    c.stackOrder = stacking[frame]
                     charts.add(c); excluded.add(frame)
                     shapeId(frame)?.let { id -> animTargets[id] = c }
                 }
@@ -622,11 +628,12 @@ object PptxReader {
             pic.child("blipFill")?.child("srcRect")?.let { r -> com.therealityteam.aeropages.format.PictureCrop.readSrcRect(r::attr, img) }
             pic.child("spPr")?.child("effectLst")?.child("outerShdw")?.let { img.shadow = DrawingShape.shadowOf(it, ctx.palette) }
             img.pictureStyle = pictureStyle(pic.child("spPr"), ctx.palette)
+            img.stackOrder = stacking[pic]
             img.media = mediaOf(pic, relById, name, files, shapeId(pic)?.let(autoPlay::get))
             img.action = clickOf(pic, ctx)
             img.hoverAction = clickOf(pic, ctx, "hlinkHover")
             OoxmlAltText.read(pic.child("nvPicPr")?.child("cNvPr")).let { (alt, decorative) -> img.altText = alt; img.decorative = decorative }
-            if (img.media == null) named(pic, img) else img.hidden = pic.child("nvPicPr")?.child("cNvPr")?.attr("hidden").let { it == "1" || it == "true" }
+            named(pic, img)
             turn(pic, img)
             val f = frameOf(pic, phFrames.dims)
             if (f.x != null && f.y != null) { img.xPct = f.x; img.yPct = f.y }
@@ -658,6 +665,8 @@ object PptxReader {
             titleSp?.let { titleBox.listStyle = listStyleOf(it, "title", layoutPhs, phFrames) }
             bodySp?.let { bodyBox.listStyle = listStyleOf(it, "body", layoutPhs, phFrames) }
             // Placeholders show where the deck puts them: the slide's own xfrm, else the layout's, else the master's.
+            titleBox.stackOrder = stacking[titleSp]
+            bodyBox.stackOrder = stacking[bodySp]
             titleBox.frame = placeholderFrame(titleSp, "title", layoutPhs, phFrames.master, phFrames.dims)
             bodyBox.frame = placeholderFrame(bodySp, "body", layoutPhs, phFrames.master, phFrames.dims)
             slide = Slide(title = titleBox, body = bodyBox)
@@ -693,6 +702,7 @@ object PptxReader {
                 val sh = SlideShape(ShapeType.TEXTBOX, box, f.xPct, f.yPct, f.wPct, f.hPct, fill = null, border = null)
                 sh.anchor = anchorOf(sp, if (kind == "title") ShapeAnchor.CENTER else ShapeAnchor.TOP)
                 shapeId(sp)?.let { id -> animTargets[id] = sh.box }
+                sh.stackOrder = stacking[sp]
                 extras.add(sh); excluded.add(sp)
             }
             shapes.addAll(0, extras)

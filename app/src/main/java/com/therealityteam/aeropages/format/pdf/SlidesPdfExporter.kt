@@ -206,7 +206,6 @@ object SlidesPdfExporter {
 
     /** [s] on [c], [w] × [h] points; [pixelsPerPoint] > 0 (a bitmap's) decodes its pictures only as large as they show. */
     private fun drawSlide(c: Canvas, s: Slide, p: Presentation, w: Float, h: Float, pixelsPerPoint: Float = 0f) {
-        val master = p.master
         // Background: the slide's own, else its design's, else the master's; then what its design draws.
         val color = p.backgroundOf(s) ?: 0xFFFFFFFF
         val bg = Paint().apply {
@@ -218,25 +217,34 @@ object SlidesPdfExporter {
         val backdrop = p.backdropOf(s)
         p.designOf(s)?.let { drawDesign(c, it, picture = s.background == null, objects = s.designObjects, w, h, pixelsPerPoint, backdrop) }
 
-        // Title: vertically centred in its frame (the box's own, else the layout's), like the canvas;
-        // text setting no colour in one that reads over the slide.
-        val titleText = p.titleTextOn(s)
-        val bodyText = p.bodyTextOn(s)
-        val tf = s.title.frame ?: com.therealityteam.aeropages.model.BoxFrame.defaultFor(s.layout, true)
-        if (drawEquation(c, s.title, tf.xPct * w, tf.yPct * h, tf.wPct * w, tf.hPct * h, com.therealityteam.aeropages.model.ShapeAnchor.CENTER, titleText.color)) Unit
-        else drawBoxText(c, s.title, tf.xPct * w, tf.yPct * h, tf.wPct * w, tf.hPct * h, com.therealityteam.aeropages.model.ShapeAnchor.CENTER, titleText, com.therealityteam.aeropages.model.TextColors.DARK)
-        // Body: from the top of its frame, its lines with their levels, bullets and numbers.
-        val bf = s.body.frame ?: com.therealityteam.aeropages.model.BoxFrame.defaultFor(s.layout, false)
-        // As the canvas shows it: a title slide's subtitle too, once it has text, wherever it sits.
-        val bodyShown = s.body.frame != null || (s.layout != SlideLayout.TITLE && s.layout != SlideLayout.BLANK) || s.body.text.isNotBlank()
-        if (bodyShown && drawEquation(c, s.body, bf.xPct * w, bf.yPct * h, bf.wPct * w, bf.hPct * h, com.therealityteam.aeropages.model.ShapeAnchor.TOP, bodyText.color)) Unit
-        else if (bodyShown) drawBoxText(c, s.body, bf.xPct * w, bf.yPct * h, bf.wPct * w, bf.hPct * h, com.therealityteam.aeropages.model.ShapeAnchor.TOP, bodyText, com.therealityteam.aeropages.model.TextColors.DARK)
-        // Pictures: the part their crop leaves, stretched to their slide frames like the canvas (and PowerPoint).
-        // Hidden objects (the Selection Pane's closed eye) stay in the file but are not drawn.
-        s.images.forEach { if (!it.hidden) drawImage(c, it, w, h, pixelsPerPoint) }
-        s.shapes.forEach { if (!it.hidden) drawShape(c, it, w, h, backdrop) }
-        s.tables.forEach { if (!it.hidden) drawTable(c, it, w, h) }
-        s.charts.forEach { if (!it.hidden) drawChart(c, it, w, h, p.backgroundOf(s)) }
+        // Apply the same stack in page exports and the slide thumbnails rendered from them.
+        for (layer in s.drawingOrder()) when (layer) {
+            s.title -> {
+                val style = p.titleTextOn(s)
+                val frame = s.title.frame ?: com.therealityteam.aeropages.model.BoxFrame.defaultFor(s.layout, true)
+                val anchor = com.therealityteam.aeropages.model.ShapeAnchor.CENTER
+                if (!drawEquation(c, s.title, frame.xPct * w, frame.yPct * h, frame.wPct * w, frame.hPct * h, anchor, style.color)) {
+                    drawBoxText(c, s.title, frame.xPct * w, frame.yPct * h, frame.wPct * w, frame.hPct * h, anchor, style,
+                        com.therealityteam.aeropages.model.TextColors.DARK)
+                }
+            }
+            s.body -> {
+                val shown = s.body.frame != null || (s.layout != SlideLayout.TITLE && s.layout != SlideLayout.BLANK) || s.body.text.isNotBlank()
+                if (shown) {
+                    val style = p.bodyTextOn(s)
+                    val frame = s.body.frame ?: com.therealityteam.aeropages.model.BoxFrame.defaultFor(s.layout, false)
+                    val anchor = com.therealityteam.aeropages.model.ShapeAnchor.TOP
+                    if (!drawEquation(c, s.body, frame.xPct * w, frame.yPct * h, frame.wPct * w, frame.hPct * h, anchor, style.color)) {
+                        drawBoxText(c, s.body, frame.xPct * w, frame.yPct * h, frame.wPct * w, frame.hPct * h, anchor, style,
+                            com.therealityteam.aeropages.model.TextColors.DARK)
+                    }
+                }
+            }
+            is com.therealityteam.aeropages.model.SlideImage -> if (!layer.hidden) drawImage(c, layer, w, h, pixelsPerPoint)
+            is SlideShape -> if (!layer.hidden) drawShape(c, layer, w, h, backdrop)
+            is SlideTable -> if (!layer.hidden) drawTable(c, layer, w, h)
+            is SlideChart -> if (!layer.hidden) drawChart(c, layer, w, h, p.backgroundOf(s))
+        }
     }
 
     /** The device's fonts for typesetting formulas, one per exporting thread. */

@@ -1,20 +1,14 @@
 package com.therealityteam.aeropages.ui
 
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.unit.dp
 import com.therealityteam.aeropages.model.ShapeType
 import com.therealityteam.aeropages.model.Slide
 import com.therealityteam.aeropages.model.SlideImage
@@ -28,11 +22,9 @@ internal fun rememberSlideMorph(
     slide: Slide,
     durationMs: Int?,
     revision: Int,
-    root: () -> LayoutCoordinates?,
 ): SlideMorph {
     val keys = remember(slide, revision) { slideMorphKeys(slide) }
-    val frame = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    return remember(scope, visibility, keys, durationMs, root) { SlideMorph(scope, visibility, keys, durationMs, root, frame) }
+    return remember(scope, visibility, keys, durationMs) { SlideMorph(scope, visibility, keys, durationMs) }
 }
 
 internal class SlideMorph(
@@ -40,42 +32,24 @@ internal class SlideMorph(
     private val visibility: AnimatedVisibilityScope,
     private val keys: Map<Any, Any>,
     private val durationMs: Int?,
-    root: () -> LayoutCoordinates?,
-    frameCoordinates: Array<LayoutCoordinates?>,
 ) {
-    val frameModifier = Modifier.onGloballyPositioned { frameCoordinates[0] = it }
-
     private val config = object : SharedTransitionScope.SharedContentConfig {
         override val SharedTransitionScope.SharedContentState.isEnabled: Boolean get() = durationMs != null
         override val shouldKeepEnabledForOngoingAnimation = false
     }
-    private val clipPath = Path()
-    private val clip = object : SharedTransitionScope.OverlayClip {
-        override fun getClipPath(
-            sharedContentState: SharedTransitionScope.SharedContentState,
-            bounds: androidx.compose.ui.geometry.Rect,
-            layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-            density: androidx.compose.ui.unit.Density,
-        ): Path? {
-            val stage = root()?.takeIf { it.isAttached } ?: return null
-            val frame = frameCoordinates[0]?.takeIf { it.isAttached } ?: return null
-            val rect = stage.localBoundingBoxOf(frame, clipBounds = false)
-            val corner = CornerRadius(with(density) { 8.dp.toPx() })
-            return clipPath.apply { rewind(); addRoundRect(RoundRect(rect, corner)) }
-        }
-    }
-
     @Composable
-    fun Modifier.element(target: Any, zIndex: Float): Modifier {
+    fun Modifier.element(target: Any): Modifier {
         val key = keys[target] ?: return this
         val ms = durationMs ?: 750
         return with(scope) {
             sharedBounds(
                 rememberSharedContentState(key, config), visibility,
-                enter = fadeIn(tween(ms)), exit = fadeOut(tween(ms)),
+                // Both slides composite their own stack. The arriving slide fades in as a unit,
+                // so a moving video and the objects in front of it keep their relative depths.
+                enter = EnterTransition.None, exit = ExitTransition.None,
                 boundsTransform = { _, _ -> tween(ms) },
                 resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillBounds),
-                zIndexInOverlay = zIndex, clipInOverlayDuringTransition = clip,
+                renderInOverlayDuringTransition = false,
             )
         }
     }

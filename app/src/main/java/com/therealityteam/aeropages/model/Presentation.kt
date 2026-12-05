@@ -30,7 +30,9 @@ class SlideBox(
      * ODF's proportional `fo:line-height`), for the whole box.
      */
     var lineSpacing: Float = 1f,
-) : AnimTarget {
+) : AnimTarget, SlideLayer {
+    override var stackOrder: Int? = null
+
     constructor(text: String = "", format: CharacterFormat = CharacterFormat(), align: TextAlign = TextAlign.LEFT)
         : this(Paragraph(mutableListOf(TextRun(text, format)), ParagraphFormat(align = align)))
 
@@ -38,7 +40,7 @@ class SlideBox(
     val align: TextAlign get() = paragraph.format.align
     val defaultSizePt: Float get() = paragraph.runs.firstOrNull()?.format?.fontSizePt ?: 22f
 
-    fun copyOf(): SlideBox = SlideBox(paragraph.copyOf(), listStyle, anims.mapTo(mutableListOf()) { it.copyOf() }, frame?.copyOf(), lineSpacing).also { it.fill = fill; it.borders = borders; it.cellAnchor = cellAnchor; it.colSpan = colSpan; it.rowSpan = rowSpan }
+    fun copyOf(): SlideBox = SlideBox(paragraph.copyOf(), listStyle, anims.mapTo(mutableListOf()) { it.copyOf() }, frame?.copyOf(), lineSpacing).also { it.fill = fill; it.borders = borders; it.cellAnchor = cellAnchor; it.colSpan = colSpan; it.rowSpan = rowSpan; it.stackOrder = stackOrder }
 
     /**
      * A table cell's own shading (PowerPoint's Table Design ▸ Shading): its colour, fully transparent for No Fill;
@@ -127,12 +129,17 @@ data class ShapeShadow(val color: Long = 0x66000000, val dxPt: Float = 2.12f, va
 /** Where a shape's text sits vertically (OOXML `a:bodyPr@anchor`, ODF `draw:textarea-vertical-align`). */
 enum class ShapeAnchor { TOP, CENTER, BOTTOM }
 
+/** An authored slot in the slide's back-to-front drawing order. */
+interface SlideLayer {
+    var stackOrder: Int?
+}
+
 /**
  * A thing on a slide that the Selection Pane lists: the name it goes by (PowerPoint's `cNvPr@name`, Impress's `draw:name`;
  * null: the pane's own "Picture 2"…) and whether it is hidden (`cNvPr@hidden`, `drawooo:display="none"`) — kept in the
  * file but not drawn on the slide, in the show or in the PDF.
  */
-interface SlideObject {
+interface SlideObject : SlideLayer {
     var objectName: String?
     var hidden: Boolean
 }
@@ -190,11 +197,12 @@ class SlideShape(
 ) : SlideObject {
     override var objectName: String? = null
     override var hidden: Boolean = false
+    override var stackOrder: Int? = null
     /** What pointing at it does in the slide show (PowerPoint's Action Settings ▸ Mouse Over; pptx `a:hlinkHover`), as [action]. */
     var hoverAction: String? = null
 
     fun copyOf(): SlideShape = SlideShape(type, box.copyOf(), xPct, yPct, wPct, hPct, fill, border, borderWidthPt, rotationDeg, flipH, flipV, fillGradient, gradientAngle, groupId, anchor,
-        dash, beginArrow, endArrow, path, gradientKind, gradientCx, gradientCy, shadow, preset, presetAdjust, action, noWrap).also { it.objectName = objectName; it.hidden = hidden; it.hoverAction = hoverAction }
+        dash, beginArrow, endArrow, path, gradientKind, gradientCx, gradientCy, shadow, preset, presetAdjust, action, noWrap).also { it.objectName = objectName; it.hidden = hidden; it.stackOrder = stackOrder; it.hoverAction = hoverAction }
 
     /**
      * Its text run down ([turn] 90) or up (270) the box, as a box turned so: a shape that looks the same turned a
@@ -250,6 +258,7 @@ class SlideTable(
 ) : AnimTarget, SlideObject {
     override var objectName: String? = null
     override var hidden: Boolean = false
+    override var stackOrder: Int? = null
     val rows: Int get() = cells.size
     val cols: Int get() = cells.firstOrNull()?.size ?: 0
 
@@ -309,7 +318,7 @@ class SlideTable(
     fun copyOf(): SlideTable = SlideTable(
         cells.map { row -> row.map { it.copyOf() }.toMutableList() }.toMutableList(),
         styleIndex, headerRow, bandedRows, firstColumn, lastColumn, totalRow, bandedColumns, xPct, yPct, wPct, hPct, anims.mapTo(mutableListOf()) { it.copyOf() })
-        .also { it.objectName = objectName; it.hidden = hidden; it.colWeights.addAll(colWeights); it.rowWeights.addAll(rowWeights) }
+        .also { it.objectName = objectName; it.hidden = hidden; it.stackOrder = stackOrder; it.colWeights.addAll(colWeights); it.rowWeights.addAll(rowWeights) }
 
     companion object {
         fun create(rows: Int, cols: Int): SlideTable = SlideTable(
@@ -366,6 +375,7 @@ class SlideChart(
 ) : AnimTarget, SlideObject {
     override var objectName: String? = null
     override var hidden: Boolean = false
+    override var stackOrder: Int? = null
     /** Whether this type draws axes (and so axis titles). */
     val hasAxes: Boolean get() = type != ChartType.PIE && type != ChartType.DOUGHNUT && type != ChartType.RADAR
 
@@ -386,7 +396,7 @@ class SlideChart(
     fun copyOf(): SlideChart = SlideChart(type, title, categories.toMutableList(),
         series.map { it.copyOf() }.toMutableList(), colorSet, showLegend, showGrid, showValues, xPct, yPct, wPct, hPct, anims.mapTo(mutableListOf()) { it.copyOf() },
         sourceRef, sourceHeader, sourceCats, legendPos, catAxisTitle, valAxisTitle, valMin, valMax, valMajor, valFormat)
-        .also { it.objectName = objectName; it.hidden = hidden }
+        .also { it.objectName = objectName; it.hidden = hidden; it.stackOrder = stackOrder }
 
     companion object {
         /** The automatic number format. */
@@ -515,6 +525,7 @@ class SlideImage(
 ) : Croppable, AnimTarget, SlideObject {
     override var objectName: String? = null
     override var hidden: Boolean = false
+    override var stackOrder: Int? = null
     var pictureStyle: SlidePictureStyle = SlidePictureStyle()
     /** Source bitmap aspect (width / height); 4:3 when unknown. */
     val aspect: Float get() = if (widthPt > 0f && heightPt > 0f) widthPt / heightPt else 4f / 3f
@@ -526,7 +537,7 @@ class SlideImage(
 
     fun copyOf(): SlideImage = SlideImage(data, mime, widthPt, heightPt, xPct, yPct, wPct, hPct, anims.mapTo(mutableListOf()) { it.copyOf() }, cropL, cropT, cropR, cropB, shadow,
         rotationDeg, flipH, flipV, media, action, altText, decorative).also {
-            it.objectName = objectName; it.hidden = hidden; it.hoverAction = hoverAction; it.pictureStyle = pictureStyle
+            it.objectName = objectName; it.hidden = hidden; it.stackOrder = stackOrder; it.hoverAction = hoverAction; it.pictureStyle = pictureStyle
         }
 }
 
@@ -585,6 +596,16 @@ class Slide(
     /** Who it is, whatever its place: what a link to it names (`#slide:id`, [SlideLinks]); copies (undo) keep it, a duplicate gets its own. */
     val id: Long = nextId(),
 ) {
+    /** The authored drawing order, with newly added objects following the imported stack. */
+    fun drawingOrder(): List<SlideLayer> = buildList {
+        add(title)
+        add(body)
+        addAll(images)
+        addAll(shapes)
+        addAll(tables)
+        addAll(charts)
+    }.sortedBy { it.stackOrder ?: Int.MAX_VALUE }
+
     /** Back-compat: the first picture (most call sites predate multi-image support). */
     val image: SlideImage? get() = images.firstOrNull()
 

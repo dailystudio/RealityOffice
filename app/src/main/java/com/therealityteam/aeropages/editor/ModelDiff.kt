@@ -176,7 +176,7 @@ internal object ModelDiff {
             a.action == b.action && a.hoverAction == b.hoverAction && a.altText == b.altText && a.decorative == b.decorative && sameObject(a, b) && (a.data === b.data || a.data.contentEquals(b.data))
 
     private fun sameObject(a: com.therealityteam.aeropages.model.SlideObject, b: com.therealityteam.aeropages.model.SlideObject): Boolean =
-        a.objectName == b.objectName && a.hidden == b.hidden
+        a.objectName == b.objectName && a.hidden == b.hidden && a.stackOrder == b.stackOrder
 
     private fun sameAnims(a: AnimTarget, b: AnimTarget): Boolean = sameList(a.anims, b.anims) { x, y -> x.sameAs(y) }
 
@@ -184,7 +184,8 @@ internal object ModelDiff {
         a.cropL == b.cropL && a.cropT == b.cropT && a.cropR == b.cropR && a.cropB == b.cropB
 
     fun sameSlide(a: Slide, b: Slide): Boolean =
-        a.id == b.id && sameBox(a.title, b.title) && sameBox(a.body, b.body) && a.background == b.background && a.backgroundShade == b.backgroundShade && a.layout == b.layout &&
+        a.id == b.id && a.title.stackOrder == b.title.stackOrder && a.body.stackOrder == b.body.stackOrder &&
+            sameBox(a.title, b.title) && sameBox(a.body, b.body) && a.background == b.background && a.backgroundShade == b.backgroundShade && a.layout == b.layout &&
             a.notes == b.notes && a.transition == b.transition && a.transitionSpeed == b.transitionSpeed && a.transitionDir == b.transitionDir && a.sectionName == b.sectionName && a.hidden == b.hidden &&
             a.advanceMs == b.advanceMs && a.comments == b.comments && a.design == b.design && a.designObjects == b.designObjects &&
             sameList(a.images, b.images) { x, y -> sameImage(x, y) } &&

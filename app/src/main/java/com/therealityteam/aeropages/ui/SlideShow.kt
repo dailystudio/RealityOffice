@@ -58,9 +58,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
 import com.pico.spatial.ui.design.Text
@@ -235,9 +234,7 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
         val segment = slideChange.segment
         val morphMs = transitionSlide(segment.initialState, segment.targetState)
             ?.takeIf { it.transition == SlideTransition.MORPH }?.transitionSpeed?.ms
-        val stageCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
-        val stage = remember { { stageCoordinates[0] } }
-        SharedTransitionLayout(Modifier.onGloballyPositioned { stageCoordinates[0] = it }) {
+        SharedTransitionLayout {
         val shared = this
         slideChange.AnimatedContent(
             transitionSpec = {
@@ -248,7 +245,9 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
             },
         ) { i ->
             val slide = slides.getOrNull(i) ?: Slide()
-            val morph = rememberSlideMorph(shared, this, slide, morphMs, editor.revision, stage)
+            val morph = rememberSlideMorph(shared, this, slide, morphMs, editor.revision)
+            val revision = editor.revision
+            val layers = remember(slide, revision) { slide.drawingOrder().withIndex().associate { (index, layer) -> layer to index.toFloat() } }
             // A drawn transition (random bars, a shape, a wheel, a dissolve) reveals the arriving slide as it runs.
             val reveal = if (morphMs == null && SlideTransitions.drawn(slide.transition)) {
                 val ms = slide.transitionSpeed.ms
@@ -265,7 +264,6 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                 val shownWidth = minOf(maxWidth, maxHeight * aspect) * 0.94f
                 Box(
                     Modifier.width(shownWidth).aspectRatio(aspect).clip(RoundedCornerShape(8.dp))
-                        .then(morph.frameModifier)
                         .slideBackground(editor.presentation, slide),
                 ) { AtSlideScale(editor.presentation.slideSize.widthPt, shownWidth) {
                 SlideDesignLayer(editor.presentation, slide)
@@ -285,10 +283,10 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                     val hasBody = slide.body.text.isNotBlank()
                     // Read-only free shapes, each drawn as its animations have it at this step.
                     val density = androidx.compose.ui.platform.LocalDensity.current
-                    slide.shapes.filterNot { it.hidden }.forEachIndexed { order, sh ->
+                    slide.shapes.filterNot { it.hidden }.forEach { sh ->
                         // Drawn as the editor and the PDF draw it; a line gets room round it (a level one has no height).
                         val pad = if (sh.type == com.therealityteam.aeropages.model.ShapeType.LINE) 8.dp else 0.dp
-                        val position = with(morph) { Modifier.offset(x = showW * sh.xPct - pad, y = showH * sh.yPct - pad).element(sh, order.toFloat()) }
+                        val position = with(morph) { Modifier.offset(x = showW * sh.xPct - pad, y = showH * sh.yPct - pad).zIndex(layers.getValue(sh)).element(sh) }
                         ShowElement(timeline, sh.box, shownStep, play, position) {
                             // A shape with a click of its own takes the tap and does it (PowerPoint's action button).
                             val click = sh.action
@@ -307,16 +305,16 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                         }
                     }
                     slide.tables.filterNot { it.hidden }.forEach { tb ->
-                        ShowElement(timeline, tb, shownStep, play, Modifier.offset(x = showW * tb.xPct, y = showH * tb.yPct)) {
+                        ShowElement(timeline, tb, shownStep, play, Modifier.offset(x = showW * tb.xPct, y = showH * tb.yPct).zIndex(layers.getValue(tb))) {
                             TableView(editor, tb, showW, showH, editable = false, atFrame = false, onLink = (::follow).takeIf { i == index })
                         }
                     }
                     slide.charts.filterNot { it.hidden }.forEach { ch ->
-                        ShowElement(timeline, ch, shownStep, play, Modifier.offset(x = showW * ch.xPct, y = showH * ch.yPct)) {
+                        ShowElement(timeline, ch, shownStep, play, Modifier.offset(x = showW * ch.xPct, y = showH * ch.yPct).zIndex(layers.getValue(ch))) {
                             ChartView(editor, ch, showW, showH, editable = false, background = editor.presentation.backgroundOf(slide), atFrame = false)
                         }
                     }
-                    SlideFooter(editor.presentation, slide, i + 1)
+                    Box(Modifier.zIndex(layers.size.toFloat())) { SlideFooter(editor.presentation, slide, i + 1) }
                     val titleText: @Composable () -> Unit = {
                         ShowText(timeline, slide.title, shownStep, play, TextStyling.annotatedOf(slide.title.paragraph, onLink = (::follow).takeIf { i == index }),
                             slideBaseStyle(slide.title, editor.presentation.titleTextOn(slide)), Modifier.fillMaxWidth())
@@ -327,23 +325,21 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                             slideBaseStyle(slide.body, editor.presentation.bodyTextOn(slide)), Modifier.fillMaxWidth())
                     }
                     // Placeholders without a frame flow per the layout; framed ones sit at their frame.
-                    val titleLayer = slide.shapes.size.toFloat() + 1f
-                    val bodyLayer = titleLayer + 1f
                     Box(Modifier.fillMaxSize().padding(48.dp)) {
                     val centerTitle = slide.layout == SlideLayout.TITLE || slide.layout == SlideLayout.SECTION
                     Column(Modifier.fillMaxSize(), verticalArrangement = if (centerTitle) Arrangement.Center else Arrangement.spacedBy(20.dp)) {
-                        if (hasTitle && titleFrame == null) ShowElement(timeline, slide.title, shownStep, play, with(morph) { Modifier.element(slide.title, titleLayer) }) { titleText() }
-                        if (hasBody && bodyFrame == null) ShowElement(timeline, slide.body, shownStep, play, with(morph) { Modifier.element(slide.body, bodyLayer) }) { bodyText() }
+                        if (hasTitle && titleFrame == null) ShowElement(timeline, slide.title, shownStep, play, with(morph) { Modifier.element(slide.title) }) { titleText() }
+                        if (hasBody && bodyFrame == null) ShowElement(timeline, slide.body, shownStep, play, with(morph) { Modifier.element(slide.body) }) { bodyText() }
                     }
                     }
                     if (hasTitle && titleFrame != null) {
-                        val position = with(morph) { Modifier.offset(x = showW * titleFrame.xPct, y = showH * titleFrame.yPct).element(slide.title, titleLayer) }
+                        val position = with(morph) { Modifier.offset(x = showW * titleFrame.xPct, y = showH * titleFrame.yPct).zIndex(layers.getValue(slide.title)).element(slide.title) }
                         ShowElement(timeline, slide.title, shownStep, play, position) {
                             Box(Modifier.size(width = showW * titleFrame.wPct, height = showH * titleFrame.hPct).padding(horizontal = 6.dp, vertical = 4.dp), contentAlignment = Alignment.CenterStart) { titleText() }
                         }
                     }
                     if (hasBody && bodyFrame != null) {
-                        val position = with(morph) { Modifier.offset(x = showW * bodyFrame.xPct, y = showH * bodyFrame.yPct).element(slide.body, bodyLayer) }
+                        val position = with(morph) { Modifier.offset(x = showW * bodyFrame.xPct, y = showH * bodyFrame.yPct).zIndex(layers.getValue(slide.body)).element(slide.body) }
                         ShowElement(timeline, slide.body, shownStep, play, position) {
                             Box(Modifier.size(width = showW * bodyFrame.wPct, height = showH * bodyFrame.hPct).padding(horizontal = 6.dp, vertical = 4.dp), contentAlignment = Alignment.TopStart) { bodyText() }
                         }
@@ -351,10 +347,9 @@ internal fun SlideShow(editor: SlideEditor, fromStart: Boolean = true, rehearse:
                     // Keep the posters available for Morph until the new slide settles.
                     val slideSettled = i == index && slideChange.currentState == i && slideChange.targetState == i
                     val autoPlayed = if (autoPlayMedia && i == index) slide.images.firstOrNull { it.media != null } else null
-                    slide.images.filterNot { it.hidden }.forEachIndexed { order, img ->
+                    slide.images.filterNot { it.hidden }.forEach { img ->
                         val position = Modifier.offset(x = showW * img.xPct, y = showH * img.yPct)
-                        val layer = bodyLayer + 1f + order
-                        val picturePosition = with(morph) { position.element(img, layer) }
+                        val picturePosition = with(morph) { position.zIndex(layers.getValue(img)).element(img) }
                         ShowElement(timeline, img, shownStep, play, picturePosition) {
                             // A picture with a click of its own does it (a video or sound plays instead).
                             val click = img.action?.takeIf { img.media == null && i == index }
