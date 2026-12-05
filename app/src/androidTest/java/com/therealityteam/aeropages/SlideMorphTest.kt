@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -60,7 +62,8 @@ class SlideMorphTest {
     private fun frame() = rule.onNodeWithTag("show").captureToImage().toPixelMap()
 
     private fun navigate(id: Int) {
-        rule.onAllNodesWithContentDescription(rule.activity.getString(id)).onFirst().performClick()
+        rule.onAllNodesWithContentDescription(rule.activity.getString(id)).onFirst()
+            .performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun solidImage(argb: Int): ByteArray =
@@ -230,11 +233,13 @@ class SlideMorphTest {
         rule.mainClock.autoAdvance = false
         navigate(R.string.a11y_next_slide)
         rule.mainClock.advanceTimeBy(350)
+        rule.onNodeWithText("2 / 2").assertExists()
         center().let { assertTrue("blend of front videos during forward Morph: $it", it.red in 0.1f..0.9f && it.blue in 0.1f..0.9f && it.green < 0.1f) }
         rule.mainClock.advanceTimeBy(800)
         assertEquals(Color.Red, center())
         navigate(R.string.a11y_previous_slide)
         rule.mainClock.advanceTimeBy(350)
+        rule.onNodeWithText("1 / 2").assertExists()
         center().let { assertTrue("blend of front videos during reverse Morph: $it", it.red in 0.1f..0.9f && it.blue in 0.1f..0.9f && it.green < 0.1f) }
         rule.mainClock.advanceTimeBy(800)
         assertEquals(Color.Blue, center())
